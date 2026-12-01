@@ -89,7 +89,7 @@ class _AttachmentBubbleState extends ConsumerState<AttachmentBubble> {
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                       ),
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),

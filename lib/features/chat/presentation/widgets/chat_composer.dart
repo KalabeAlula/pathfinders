@@ -126,7 +126,7 @@ class ChatComposer extends StatelessWidget {
               if (showLocationButton) const SizedBox(width: 8),
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
                   decoration: BoxDecoration(
                     color: scheme.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(24),
@@ -151,6 +151,7 @@ class ChatComposer extends StatelessWidget {
                                     : replyingTo == null
                                     ? 'Message'
                                     : 'Write a reply'),
+                            hintMaxLines: 1,
                             isDense: true,
                             contentPadding: const EdgeInsets.fromLTRB(
                               0,
@@ -213,21 +214,44 @@ class ChatComposer extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              IconButton.filled(
-                onPressed: sending ? null : onSend,
-                tooltip: editingMessage != null ? 'Save changes' : 'Send',
-                icon: sending
-                    ? const SizedBox(
-                        width: 17,
-                        height: 17,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        editingMessage != null
-                            ? Icons.check_rounded
-                            : Icons.send_rounded,
-                        size: 19,
-                      ),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: controller,
+                builder: (context, value, _) {
+                  final hasText = value.text.trim().isNotEmpty;
+                  return hasText
+                      ? IconButton.filled(
+                          onPressed: sending ? null : onSend,
+                          tooltip: editingMessage != null
+                              ? 'Save changes'
+                              : 'Send',
+                          icon: sending
+                              ? const SizedBox(
+                                  width: 17,
+                                  height: 17,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Icon(
+                                  editingMessage != null
+                                      ? Icons.check_rounded
+                                      : Icons.send_rounded,
+                                  size: 19,
+                                ),
+                        )
+                      : IconButton.filledTonal(
+                          onPressed: null,
+                          tooltip: editingMessage != null
+                              ? 'Save changes'
+                              : 'Send',
+                          icon: Icon(
+                            editingMessage != null
+                                ? Icons.check_rounded
+                                : Icons.send_rounded,
+                            size: 19,
+                          ),
+                        );
+                },
               ),
             ],
           ),
@@ -256,9 +280,9 @@ class _BarAction extends StatelessWidget {
     return IconButton(
       onPressed: onPressed,
       tooltip: tooltip,
-      iconSize: 20,
+      iconSize: 19,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+      constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
       visualDensity: VisualDensity.compact,
       color: onPressed == null
           ? scheme.onSurfaceVariant.withValues(alpha: 0.4)
