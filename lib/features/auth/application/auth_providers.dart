@@ -17,3 +17,10 @@ AuthRepository authRepository(Ref ref) =>
 @Riverpod(keepAlive: true)
 Stream<AuthSession?> authSession(Ref ref) =>
     ref.watch(authRepositoryProvider).watchSession();
+
+/// Current authenticated user ID (null if not logged in)
+@riverpod
+String? currentUserId(Ref ref) {
+  final session = ref.watch(authSessionProvider).value;
+  return session?.userId;
+}

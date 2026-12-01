@@ -1,13 +1,31 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mime/mime.dart';
 
 import '../../../app/widgets/member_avatar.dart';
 import '../../../core/application/clock_provider.dart';
+import '../../auth/application/auth_providers.dart';
 import '../../chat/domain/chat_mentions.dart';
 import '../../chat/domain/chat_message.dart';
+import '../../chat/presentation/widgets/attachment_bubble.dart';
 import '../../chat/presentation/widgets/chat_composer.dart';
+import '../../chat/presentation/widgets/gif_bubble.dart';
+import '../../chat/presentation/widgets/gif_picker_sheet.dart';
+import '../../chat/presentation/widgets/location_bubble.dart';
+import '../../chat/presentation/widgets/swipe_to_reply.dart';
+import '../../chat/presentation/widgets/text_bubble.dart';
 import '../../circle/domain/circle_member.dart';
 import '../../circle/presentation/member_status_label.dart';
+import '../../location/application/telemetry_providers.dart';
+import '../../navigation/application/navigation_providers.dart';
+import '../../navigation/domain/navigation_failure.dart';
+import '../application/dm_providers.dart';
+import '../domain/dm_failure.dart';
+import '../domain/dm_message.dart';
+import '../domain/dm_repository.dart';
 
 /// 1-on-1 chat screen for direct messages between two circle members.
 ///
@@ -32,49 +50,424 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
   final _textController = TextEditingController();
   final _focusNode = FocusNode();
   final _mentionDraft = ValueNotifier<ChatMentionDraft?>(null);
+  final _scroll = ScrollController();
 
   bool _sending = false;
   bool _sharing = false;
-  ChatMessage? _replyTo;
-  ChatMessage? _editing;
+  String? _error;
+  DmMessage? _replyTo;
+  DmMessage? _editing;
+  String? _threadId;
+
+  @override
+  void initState() {
+    super.initState();
+    _initThread();
+  }
+
+  Future<void> _initThread() async {
+    try {
+      final thread = await ref.read(
+        dmThreadForPeerProvider(widget.peerId).future,
+      );
+      if (mounted) {
+        setState(() => _threadId = thread.id);
+        // Mark as read after loading
+        unawaited(_markRead());
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Failed to load conversation');
+      }
+    }
+  }
+
+  Future<void> _markRead() async {
+    final threadId = _threadId;
+    if (threadId == null) return;
+    try {
+      await ref.read(dmRepositoryProvider(threadId)).markThreadRead(threadId);
+    } catch (_) {
+      // Ignore errors marking as read
+    }
+  }
 
   @override
   void dispose() {
     _textController.dispose();
     _focusNode.dispose();
     _mentionDraft.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
-  void _send() {
-    // TODO: Implement send message
-    if (_textController.text.trim().isEmpty) return;
-    setState(() => _sending = true);
+  DmSender? get _localEcho {
+    final currentUserId = ref.read(currentUserIdProvider);
+    final peer = widget.peerMember;
+    if (currentUserId == null || peer == null) return null;
 
-    // Simulate sending
-    Future.delayed(const Duration(milliseconds: 500), () {
-      if (mounted) {
-        _textController.clear();
-        setState(() => _sending = false);
-      }
+    // Find current user's profile from circle members
+    // For now, just use a default
+    return const DmSender(displayName: 'You', avatarColor: 0xFF6F9E62);
+  }
+
+  Future<void> _send() async {
+    final threadId = _threadId;
+    final currentUserId = ref.read(currentUserIdProvider);
+    if (threadId == null || currentUserId == null) return;
+
+    final text = _textController.text.trim();
+    if (text.isEmpty || _sending) return;
+
+    final editing = _editing;
+    final replyTo = _replyTo;
+
+    setState(() {
+      _sending = true;
+      _error = null;
     });
+
+    try {
+      if (editing != null) {
+        if (text != editing.text) {
+          await ref
+              .read(dmRepositoryProvider(threadId))
+              .editText(messageId: editing.id, text: text);
+        }
+        if (!mounted) return;
+        _leaveEditMode();
+        return;
+      }
+
+      _textController.clear();
+      setState(() => _replyTo = null);
+
+      await ref
+          .read(dmRepositoryProvider(threadId))
+          .sendText(
+            threadId: threadId,
+            senderId: currentUserId,
+            text: text,
+            replyTo: replyTo,
+            localEcho: _localEcho,
+          );
+    } on DmFailure catch (failure) {
+      if (!mounted) return;
+      if (editing == null) {
+        setState(() {
+          _replyTo ??= replyTo;
+          if (_textController.text.isEmpty) {
+            _textController.value = TextEditingValue(
+              text: text,
+              selection: TextSelection.collapsed(offset: text.length),
+            );
+          }
+          _error = failure.message;
+        });
+        return;
+      }
+      setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
-  void _shareLocation() {
-    // TODO: Implement share location
+  Future<void> _shareLocation() async {
+    final threadId = _threadId;
+    final currentUserId = ref.read(currentUserIdProvider);
+    if (threadId == null || currentUserId == null || _sharing) return;
+
+    setState(() {
+      _sharing = true;
+      _error = null;
+    });
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final telemetry = ref.read(telemetryControllerProvider(currentUserId));
+      var reading = telemetry.lastReading;
+
+      if (reading == null) {
+        await ref
+            .read(telemetryControllerProvider(currentUserId).notifier)
+            .requestAccess();
+        if (!mounted) return;
+        reading = ref
+            .read(telemetryControllerProvider(currentUserId))
+            .lastReading;
+      }
+
+      if (reading == null) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Waiting for a location fix…')),
+        );
+        return;
+      }
+
+      String? label;
+      try {
+        label = await ref
+            .read(navigationGatewayProvider)
+            .reverseGeocode(reading.point);
+      } on NavigationFailure {
+        label = null;
+      }
+      if (!mounted) return;
+
+      await ref
+          .read(dmRepositoryProvider(threadId))
+          .shareLocation(
+            threadId: threadId,
+            senderId: currentUserId,
+            latitude: reading.point.latitude,
+            longitude: reading.point.longitude,
+            placeLabel: label,
+            replyTo: _replyTo,
+            localEcho: _localEcho,
+          );
+      if (!mounted) return;
+      setState(() => _replyTo = null);
+    } on DmFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
   }
 
-  void _pickGif() {
-    // TODO: Implement GIF picker
+  Future<void> _pickGif() async {
+    final threadId = _threadId;
+    final currentUserId = ref.read(currentUserIdProvider);
+    if (threadId == null ||
+        currentUserId == null ||
+        _sending ||
+        _sharing ||
+        _editing != null) {
+      return;
+    }
+
+    final url = await showGifPickerSheet(context);
+    if (!mounted || url == null) return;
+
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+
+    try {
+      await ref
+          .read(dmRepositoryProvider(threadId))
+          .sendGif(
+            threadId: threadId,
+            senderId: currentUserId,
+            url: url,
+            replyTo: _replyTo,
+            localEcho: _localEcho,
+          );
+      if (!mounted) return;
+      setState(() => _replyTo = null);
+    } on DmFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
-  void _startPoll() {
-    // Polls might not make sense in DMs, so we can disable this
+  Future<void> _attachFile() async {
+    final threadId = _threadId;
+    final currentUserId = ref.read(currentUserIdProvider);
+    if (threadId == null ||
+        currentUserId == null ||
+        _sending ||
+        _sharing ||
+        _editing != null) {
+      return;
+    }
+
+    final result = await FilePicker.pickFiles(type: FileType.any);
+    if (!mounted || result == null || result.isEmpty) return;
+
+    final file = result.first;
+    final bytes = await file.readAsBytes();
+    final name = file.name;
+
+    if (bytes.length > 15 * 1024 * 1024) {
+      setState(() => _error = 'File is too large (max 15 MB)');
+      return;
+    }
+
+    final mimeType =
+        lookupMimeType(name, headerBytes: bytes) ?? 'application/octet-stream';
+
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+
+    try {
+      await ref
+          .read(dmRepositoryProvider(threadId))
+          .sendFile(
+            threadId: threadId,
+            senderId: currentUserId,
+            fileBytes: bytes,
+            fileName: name,
+            mimeType: mimeType,
+            replyTo: _replyTo,
+            localEcho: _localEcho,
+          );
+      if (!mounted) return;
+      setState(() => _replyTo = null);
+    } on DmFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
-  void _attachFile() {
-    // TODO: Implement file attachment for DMs
-    // Will follow same pattern as group chat once DM repository is ready
+  void _startReply(DmMessage message) {
+    final wasEditing = _editing != null;
+    setState(() {
+      _replyTo = message;
+      _editing = null;
+    });
+    if (wasEditing) _textController.clear();
+    _focusNode.requestFocus();
+  }
+
+  void _startEdit(DmMessage message) {
+    setState(() {
+      _editing = message;
+      _replyTo = null;
+    });
+    final body = message.text ?? '';
+    _textController.value = TextEditingValue(
+      text: body,
+      selection: TextSelection.collapsed(offset: body.length),
+    );
+    _focusNode.requestFocus();
+  }
+
+  void _leaveEditMode() {
+    _textController.clear();
+    _focusNode.unfocus();
+    setState(() => _editing = null);
+  }
+
+  Future<void> _confirmDelete(DmMessage message) async {
+    final threadId = _threadId;
+    if (threadId == null) return;
+
+    final scheme = Theme.of(context).colorScheme;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete this message?'),
+        content: const Text(
+          'It will be deleted for both you and the recipient.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await ref.read(dmRepositoryProvider(threadId)).deleteMessage(message.id);
+      if (!mounted) return;
+      if (_editing?.id == message.id) _leaveEditMode();
+    } on DmFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = failure.message);
+    }
+  }
+
+  Future<void> _showMessageActions(DmMessage message) async {
+    final currentUserId = ref.read(currentUserIdProvider);
+    if (currentUserId == null) return;
+
+    const reply = 'reply';
+    const edit = 'edit';
+    const delete = 'delete';
+    final mine =
+        message.senderId == currentUserId &&
+        message.kind == ChatMessageKind.text;
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) {
+        final scheme = Theme.of(context).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: Icon(Icons.reply_rounded, color: scheme.primary),
+                  title: const Text('Reply'),
+                  subtitle: Text(
+                    'Quote ${message.senderFirstName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: () => Navigator.pop(context, reply),
+                ),
+                if (mine) ...[
+                  ListTile(
+                    leading: Icon(Icons.edit_rounded, color: scheme.primary),
+                    title: const Text('Edit message'),
+                    subtitle: Text(
+                      message.text ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => Navigator.pop(context, edit),
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      Icons.delete_outline_rounded,
+                      color: scheme.error,
+                    ),
+                    title: Text(
+                      'Delete message',
+                      style: TextStyle(color: scheme.error),
+                    ),
+                    onTap: () => Navigator.pop(context, delete),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (!mounted) return;
+    switch (choice) {
+      case reply:
+        _startReply(message);
+      case edit:
+        _startEdit(message);
+      case delete:
+        await _confirmDelete(message);
+    }
   }
 
   @override
@@ -82,11 +475,16 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final now = ref.watch(appClockProvider).value ?? DateTime.now();
+    final currentUserId = ref.watch(currentUserIdProvider);
 
-    // TODO: Wire up direct_threads and direct_messages providers
     final peer = widget.peerMember;
     final status = peer?.status;
     final online = status?.isOnlineAt(now) ?? false;
+
+    final threadId = _threadId;
+    final messages = threadId != null
+        ? ref.watch(dmMessagesProvider(threadId))
+        : const AsyncValue<List<DmMessage>>.loading();
 
     return Scaffold(
       appBar: AppBar(
@@ -138,7 +536,6 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
           ],
         ),
         actions: [
-          // Optional: Add more actions (video call, info, etc.)
           IconButton(
             icon: const Icon(Icons.more_vert_rounded),
             onPressed: () {
@@ -150,50 +547,87 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
       body: Column(
         children: [
           Expanded(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (peer != null) ...[
-                      MemberAvatar(
-                        profile: peer.profile,
-                        size: 72,
-                        isOnline: online,
-                        isPaused: status?.isPaused ?? false,
-                        isApproximate: status?.isApproximate ?? false,
-                        showStatusBadge: status != null,
-                        animate: false,
+            child: messages.when(
+              data: (items) => items.isEmpty
+                  ? _EmptyDmThread(peer: peer)
+                  : ListView.builder(
+                      controller: _scroll,
+                      reverse: true,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      itemCount: items.length,
+                      itemBuilder: (context, index) {
+                        final message = items[items.length - 1 - index];
+                        final isMine = message.senderId == currentUserId;
+                        return RepaintBoundary(
+                          child: GestureDetector(
+                            onLongPress: () => _showMessageActions(message),
+                            child: SwipeToReply(
+                              onReply: () => _startReply(message),
+                              child: _DmMessageRow(
+                                message: message,
+                                isMine: isMine,
+                                onShowQuote: message.replyTo == null
+                                    ? null
+                                    : () {
+                                        // TODO: Scroll to quoted message
+                                      },
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+              loading: () => const Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+              error: (error, _) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 48,
+                        color: scheme.error,
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        peer.profile.displayName,
-                        style: theme.textTheme.headlineSmall,
+                        'Could not load messages',
+                        style: theme.textTheme.titleMedium,
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Your direct messages with ${peer.profile.firstName} '
-                        'will appear here.',
+                        error.toString(),
                         textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyMedium?.copyWith(
+                        style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
-                    ] else
-                      Text(
-                        'Loading...',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
+                      const SizedBox(height: 16),
+                      TextButton.icon(
+                        onPressed: () => _initThread(),
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('Retry'),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-          // TODO: Add _Composer widget here
-          // Real composer with same functionality as group chat
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: Text(
+                _error!,
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+              ),
+            ),
           SafeArea(
             top: false,
             child: ChatComposer(
@@ -201,25 +635,249 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
               focusNode: _focusNode,
               sending: _sending,
               sharing: _sharing,
-              replyingTo: _replyTo,
-              editing: _editing,
+              replyingTo: _replyTo?.toChatMessage(),
+              editing: _editing?.toChatMessage(),
               mentionDraft: _mentionDraft,
               onlineUserIds: const {}, // No mentions in DMs
               onCancelReply: () => setState(() => _replyTo = null),
-              onCancelEdit: () => setState(() => _editing = null),
+              onCancelEdit: _leaveEditMode,
               onMentionSelected: (_) {}, // Not used in DMs
               onSend: _send,
               onShareLocation: _shareLocation,
               onPickGif: _pickGif,
-              onStartPoll: _startPoll,
+              onStartPoll: () {}, // Disabled in DMs
               onAttachFile: _attachFile,
               hintText: peer != null
                   ? 'Message ${peer.profile.firstName}'
                   : 'Message',
-              showPollButton: false, // Disable polls in DMs
+              showPollButton: false,
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _EmptyDmThread extends StatelessWidget {
+  const _EmptyDmThread({this.peer});
+
+  final CircleMember? peer;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (peer != null) ...[
+              MemberAvatar(
+                profile: peer!.profile,
+                size: 72,
+                isOnline: false,
+                showStatusBadge: false,
+                animate: false,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                peer!.profile.displayName,
+                style: theme.textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Your direct messages with ${peer!.profile.firstName} '
+                'will appear here.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ] else
+              Text(
+                'Loading...',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DmMessageRow extends StatelessWidget {
+  const _DmMessageRow({
+    required this.message,
+    required this.isMine,
+    this.onShowQuote,
+  });
+
+  final DmMessage message;
+  final bool isMine;
+  final VoidCallback? onShowQuote;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    final bubbleColor = isMine
+        ? scheme.primaryContainer
+        : scheme.surfaceContainerHighest;
+    final textColor = isMine
+        ? scheme.onPrimaryContainer
+        : scheme.onSurfaceVariant;
+    final mutedColor = textColor.withValues(alpha: 0.7);
+
+    Widget bubble;
+    if (message.isFile) {
+      bubble = AttachmentBubble(
+        message: message.toChatMessage(),
+        bubbleColor: bubbleColor,
+        textColor: textColor,
+        mutedColor: mutedColor,
+        isMine: isMine,
+        quote: message.replyTo == null
+            ? null
+            : _QuoteCard(
+                reply: message.replyTo!,
+                isMine: isMine,
+                onTap: onShowQuote,
+              ),
+      );
+    } else if (message.isGif) {
+      bubble = GifBubble(
+        message: message.toChatMessage(),
+        bubbleColor: bubbleColor,
+        textColor: textColor,
+        mutedColor: mutedColor,
+        isMine: isMine,
+        quote: message.replyTo == null
+            ? null
+            : _QuoteCard(
+                reply: message.replyTo!,
+                isMine: isMine,
+                onTap: onShowQuote,
+              ),
+      );
+    } else if (message.hasLocation) {
+      bubble = LocationBubble(
+        message: message.toChatMessage(),
+        bubbleColor: bubbleColor,
+        textColor: textColor,
+        mutedColor: mutedColor,
+        quote: message.replyTo == null
+            ? null
+            : _QuoteCard(
+                reply: message.replyTo!,
+                isMine: isMine,
+                onTap: onShowQuote,
+              ),
+        onTap: null, // TODO: Show on map if needed
+      );
+    } else {
+      bubble = TextBubble(
+        message: message.toChatMessage(),
+        bubbleColor: bubbleColor,
+        textColor: textColor,
+        mutedColor: mutedColor,
+        isMine: isMine,
+        members: const [], // No mentions in DMs
+        mentionColor: textColor,
+        mentionBackground: Colors.transparent,
+        quote: message.replyTo == null
+            ? null
+            : _QuoteCard(
+                reply: message.replyTo!,
+                isMine: isMine,
+                onTap: onShowQuote,
+              ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: isMine
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
+        children: [
+          if (!isMine) ...[const SizedBox(width: 48)],
+          Flexible(child: bubble),
+          if (isMine) const SizedBox(width: 48),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuoteCard extends StatelessWidget {
+  const _QuoteCard({required this.reply, required this.isMine, this.onTap});
+
+  final ChatMessageReply reply;
+  final bool isMine;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final barColor = isMine
+        ? scheme.onPrimaryContainer
+        : scheme.onSurfaceVariant;
+    final nameColor = barColor;
+    final textColor = barColor.withValues(alpha: 0.7);
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 2.5, color: barColor),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      reply.senderName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: nameColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      reply.preview,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: textColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
