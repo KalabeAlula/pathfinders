@@ -148,7 +148,7 @@ final class ProfileControllerProvider
   }
 }
 
-String _$profileControllerHash() => r'73b8bbcf732985ebcbf3681b6a044fa810fc748e';
+String _$profileControllerHash() => r'be165c8433fcf1c2e7f134f2f0c8616433ead651';
 
 /// The member's own profile, kept live so the header and avatar picker follow
 /// changes made on another device.

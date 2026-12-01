@@ -60,23 +60,75 @@ class NotificationPlugin {
   void listenToFcmTaps() {
     if (kIsWeb) return;
     FirebaseMessaging.onMessageOpenedApp.listen((message) {
-      final circleId = message.data['circle_id'];
-      if (circleId is! String || circleId.isEmpty) return;
-      // Build the same JSON payload that LocalChatNotifier embeds so the
-      // ChatNotificationRouter can parse it without a separate code path.
-      final payload = '{"kind":"chat","circle_id":"$circleId"}';
-      debugPrint(
-        '[FCM] onMessageOpenedApp → circle=$circleId payload=$payload',
-      );
+      final kind = message.data['kind'];
+      final String payload;
+
+      if (kind == 'dm') {
+        final threadId = message.data['thread_id'];
+        final peerId = message.data['peer_id'];
+        if (threadId is! String ||
+            threadId.isEmpty ||
+            peerId is! String ||
+            peerId.isEmpty) {
+          return;
+        }
+        payload = '{"kind":"dm","thread_id":"$threadId","peer_id":"$peerId"}';
+        debugPrint(
+          '[FCM] onMessageOpenedApp → DM thread=$threadId peer=$peerId',
+        );
+      } else {
+        // Default to chat message
+        final circleId = message.data['circle_id'];
+        if (circleId is! String || circleId.isEmpty) return;
+        payload = '{"kind":"chat","circle_id":"$circleId"}';
+        debugPrint(
+          '[FCM] onMessageOpenedApp → circle=$circleId payload=$payload',
+        );
+      }
+
       _taps.add(payload);
     });
   }
 
   /// The payload that cold-started the app, read at most once.
   Future<String?> takeLaunchPayload() async {
-    if (!isSupported || _launchPayloadRead) return null;
+    if (!isSupported) return null;
+    if (_launchPayloadRead) {
+      _launchPayloadRead = true;
+      return null;
+    }
     _launchPayloadRead = true;
     await ensureInitialized();
+
+    // Check if FCM notification cold-started the app
+    if (!kIsWeb) {
+      final initialMessage = await FirebaseMessaging.instance
+          .getInitialMessage();
+      if (initialMessage != null) {
+        final kind = initialMessage.data['kind'];
+        if (kind == 'dm') {
+          final threadId = initialMessage.data['thread_id'];
+          final peerId = initialMessage.data['peer_id'];
+          if (threadId is String &&
+              threadId.isNotEmpty &&
+              peerId is String &&
+              peerId.isNotEmpty) {
+            debugPrint(
+              '[FCM] getInitialMessage → DM thread=$threadId peer=$peerId',
+            );
+            return '{"kind":"dm","thread_id":"$threadId","peer_id":"$peerId"}';
+          }
+        } else {
+          final circleId = initialMessage.data['circle_id'];
+          if (circleId is String && circleId.isNotEmpty) {
+            debugPrint('[FCM] getInitialMessage → circle=$circleId');
+            return '{"kind":"chat","circle_id":"$circleId"}';
+          }
+        }
+      }
+    }
+
+    // Check local notifications
     final details = await _plugin.getNotificationAppLaunchDetails();
     if (details == null || !details.didNotificationLaunchApp) return null;
     return details.notificationResponse?.payload;

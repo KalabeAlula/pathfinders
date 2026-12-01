@@ -18,6 +18,15 @@ type ChatRecord = {
   mentioned_user_ids: string[] | null;
 };
 
+type DirectMessageRecord = {
+  id: string;
+  thread_id: string;
+  sender_id: string;
+  kind: string;
+  body: string | null;
+  attachment_name: string | null;
+};
+
 type ServiceAccount = {
   project_id: string;
   client_email: string;
@@ -133,7 +142,11 @@ async function fcmAccessToken(account: ServiceAccount): Promise<string> {
   return cachedAccessToken.value;
 }
 
-function preview(kind: string, body: string | null): string | null {
+function preview(
+  kind: string,
+  body: string | null,
+  attachmentName?: string | null,
+): string | null {
   switch (kind) {
     case "text":
       return body ?? "";
@@ -143,6 +156,8 @@ function preview(kind: string, body: string | null): string | null {
       return "Sent a GIF";
     case "poll":
       return "🗳️ Started a vote";
+    case "file":
+      return attachmentName ? `📎 ${attachmentName}` : "📎 Sent a file";
     default:
       return null;
   }
@@ -195,6 +210,95 @@ Deno.serve(async (request) => {
   }
 
   const payload = await request.json().catch(() => null);
+  const table = payload?.table as string | undefined;
+
+  // Branch on table type: chat_messages (group chat) vs direct_messages (1-on-1)
+  if (table === "direct_messages") {
+    return handleDirectMessage(payload);
+  } else if (table === "chat_messages") {
+    return handleChatMessage(payload);
+  } else {
+    return Response.json({ error: "unknown table" }, { status: 400 });
+  }
+});
+
+async function handleDirectMessage(payload: any): Promise<Response> {
+  const record = payload?.record as DirectMessageRecord | undefined;
+  if (!record?.id || !record.thread_id || !record.sender_id) {
+    return Response.json({ error: "bad payload" }, { status: 400 });
+  }
+
+  const text = preview(record.kind, record.body, record.attachment_name);
+  if (text === null) {
+    return Response.json({ skipped: "kind" });
+  }
+
+  const accountJson = await readSecret("firebase_service_account");
+  if (!accountJson) {
+    return Response.json({ error: "push not configured" }, { status: 503 });
+  }
+  const account = JSON.parse(accountJson) as ServiceAccount;
+
+  // Fetch the thread to find the recipient
+  const [thread] = await select<{
+    user_a: string;
+    user_b: string;
+  }>(`direct_threads?id=eq.${record.thread_id}&select=user_a,user_b`);
+
+  if (!thread) {
+    return Response.json({ error: "thread not found" }, { status: 404 });
+  }
+
+  const recipientId = thread.user_a === record.sender_id
+    ? thread.user_b
+    : thread.user_a;
+
+  // Fetch sender name and recipient's device tokens
+  const [sender] = await select<{ display_name: string }>(
+    `profiles?id=eq.${record.sender_id}&select=display_name`,
+  );
+  const targets = await select<{ token: string }>(
+    `device_push_tokens?user_id=eq.${recipientId}&select=token`,
+  );
+
+  if (targets.length === 0) {
+    return Response.json({ skipped: "no devices" });
+  }
+
+  const senderName = sender?.display_name ?? "A friend";
+  const accessToken = await fcmAccessToken(account);
+  const data = {
+    kind: "dm",
+    thread_id: record.thread_id,
+    peer_id: record.sender_id,
+    sender_name: senderName,
+    body: text,
+    title: senderName,
+  };
+
+  let sent = 0;
+  let removed = 0;
+  await Promise.all(
+    targets.map(async ({ token }) => {
+      const response = await sendTo(accessToken, account.project_id, token, data);
+      if (response.ok) {
+        sent++;
+        return;
+      }
+      const error = await response.text();
+      if (response.status === 404 || error.includes("UNREGISTERED")) {
+        await deleteTarget(token);
+        removed++;
+        return;
+      }
+      console.error(`FCM ${response.status}: ${error}`);
+    }),
+  );
+
+  return Response.json({ sent, removed, targets: targets.length });
+}
+
+async function handleChatMessage(payload: any): Promise<Response> {
   const record = payload?.record as ChatRecord | undefined;
   if (!record?.id || !record.circle_id || !record.sender_id) {
     return Response.json({ error: "bad payload" }, { status: 400 });
@@ -270,4 +374,4 @@ Deno.serve(async (request) => {
   );
 
   return Response.json({ sent, removed, targets: targets.length });
-});
+}

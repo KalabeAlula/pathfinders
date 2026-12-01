@@ -12,6 +12,8 @@ class ChatNotification {
     required this.title,
     required this.body,
     required this.payload,
+    this.threadId,
+    this.peerId,
   });
 
   factory ChatNotification.fromMessage({
@@ -49,19 +51,54 @@ class ChatNotification {
     );
   }
 
+  /// Creates a notification for a direct message push.
+  factory ChatNotification.fromDirectMessagePush({
+    required String threadId,
+    required String peerId,
+    required String senderName,
+    required String title,
+    required String body,
+  }) {
+    return ChatNotification(
+      id: threadId.hashCode & 0x7fffffff,
+      circleId: '', // DMs don't belong to a circle
+      threadId: threadId,
+      peerId: peerId,
+      senderName: senderName,
+      title: title,
+      body: body,
+      payload: jsonEncode({
+        'kind': 'dm',
+        'thread_id': threadId,
+        'peer_id': peerId,
+      }),
+    );
+  }
+
   final int id;
   final String circleId;
   final String senderName;
   final String title;
   final String body;
 
+  /// For DMs only: the thread ID
+  final String? threadId;
+
+  /// For DMs only: the peer (sender) ID
+  final String? peerId;
+
   /// Carried with the notification so a tap can open the right circle later.
   final String payload;
 
   static String groupKeyFor(String circleId) => 'chat-$circleId';
 
+  static String groupKeyForDm(String threadId) => 'dm-$threadId';
+
   static int summaryIdFor(String circleId) =>
       'chat-summary-$circleId'.hashCode & 0x7fffffff;
+
+  static int summaryIdForDm(String threadId) =>
+      'dm-summary-$threadId'.hashCode & 0x7fffffff;
 }
 
 String chatNotificationBody(ChatMessage message) => switch (message.kind) {
@@ -81,6 +118,36 @@ String? chatCircleFromPayload(String? payload) {
     if (decoded is Map<String, dynamic> && decoded['kind'] == 'chat') {
       final circleId = decoded['circle_id'];
       if (circleId is String && circleId.isNotEmpty) return circleId;
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
+/// Extracts the thread ID from a DM notification payload.
+String? dmThreadFromPayload(String? payload) {
+  if (payload == null) return null;
+  try {
+    final decoded = jsonDecode(payload);
+    if (decoded is Map<String, dynamic> && decoded['kind'] == 'dm') {
+      final threadId = decoded['thread_id'];
+      if (threadId is String && threadId.isNotEmpty) return threadId;
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
+/// Extracts the peer ID from a DM notification payload.
+String? dmPeerFromPayload(String? payload) {
+  if (payload == null) return null;
+  try {
+    final decoded = jsonDecode(payload);
+    if (decoded is Map<String, dynamic> && decoded['kind'] == 'dm') {
+      final peerId = decoded['peer_id'];
+      if (peerId is String && peerId.isNotEmpty) return peerId;
     }
   } on FormatException {
     return null;

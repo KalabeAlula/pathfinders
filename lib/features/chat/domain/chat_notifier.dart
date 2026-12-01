@@ -9,9 +9,10 @@ abstract interface class ChatNotifier {
   Future<void> ensurePermission();
 
   /// Posts [notification] and refreshes the circle's silent group summary.
+  /// For DMs, [circleName] can be null.
   Future<void> show(
     ChatNotification notification, {
-    required String circleName,
+    required String? circleName,
   });
 
   /// Removes every notification belonging to [circleId], e.g. once its thread

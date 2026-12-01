@@ -71,4 +71,4 @@ final class NotificationTapDispatcherProvider
 }
 
 String _$notificationTapDispatcherHash() =>
-    r'2a7c0d20026b374dc9bb1a0a86006b3b4bb95963';
+    r'35645462c033fd29e3e3968b9f1042fde1b6dc4e';
