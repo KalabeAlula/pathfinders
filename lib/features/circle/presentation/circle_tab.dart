@@ -4,11 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/navigation/glass_dock.dart';
 import '../../../app/theme/app_tokens.dart';
-import '../../../app/widgets/battery_badge.dart';
 import '../../../app/widgets/bento_card.dart';
 import '../../../app/widgets/content_frame.dart';
 import '../../../app/widgets/member_avatar.dart';
 import '../../../core/application/clock_provider.dart';
+import '../../direct_messages/presentation/direct_chat_screen.dart';
 import '../../location/application/telemetry_providers.dart';
 import '../../location/presentation/widgets/sharing_notice_banner.dart';
 import '../../nudges/domain/nudge.dart';
@@ -534,31 +534,61 @@ class _MemberRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (status?.batteryPercent == null)
-                    Icon(
-                      Icons.battery_unknown_rounded,
-                      size: 15,
-                      color: scheme.outline,
-                    )
-                  else
-                    BatteryBadge(
-                      percent: status!.batteryPercent!,
-                      isCharging: status.isCharging,
+              Expanded(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (status?.batteryPercent == null)
+                            Text(
+                              '·',
+                              style: TextStyle(
+                                color: scheme.outline,
+                                fontSize: 11,
+                              ),
+                            )
+                          else ...[
+                            Text(
+                              '${status!.batteryPercent}%',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 11,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            if (status.isCharging) ...[
+                              const SizedBox(width: 3),
+                              Icon(
+                                Icons.bolt_rounded,
+                                size: 11,
+                                color: scheme.tertiary,
+                              ),
+                            ],
+                          ],
+                        ],
+                      ),
                     ),
-                  if (warmthEmoji != null) ...[
-                    const SizedBox(height: 4),
-                    _WarmthPill(
-                      emoji: warmthEmoji!,
-                      memberId: member.profile.id,
-                      memberName: member.profile.firstName,
-                      onTap: onWarmth,
-                      onLongPress: onWarmthOptions,
-                    ),
+                    if (!isCurrentUser) ...[
+                      const SizedBox(width: 6),
+                      _MessageButton(
+                        member: member,
+                        unreadCount: 0, // TODO: Wire up unread provider
+                      ),
+                    ],
+                    if (warmthEmoji != null) ...[
+                      const SizedBox(width: 6),
+                      _WarmthPill(
+                        emoji: warmthEmoji!,
+                        memberId: member.profile.id,
+                        memberName: member.profile.firstName,
+                        onTap: onWarmth,
+                        onLongPress: onWarmthOptions,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ],
           ),
@@ -739,6 +769,82 @@ class _CareButton extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact message button with unread badge for DMs
+class _MessageButton extends ConsumerWidget {
+  const _MessageButton({required this.member, required this.unreadCount});
+
+  final CircleMember member;
+  final int unreadCount;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: 'Message',
+      child: Material(
+        color: Colors.transparent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: () {
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => DirectChatScreen(
+                  peerId: member.profile.id,
+                  peerMember: member,
+                ),
+              ),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  Icons.forum_rounded,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+                if (unreadCount > 0)
+                  Positioned(
+                    right: -6,
+                    top: -5,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 3,
+                        vertical: 1,
+                      ),
+                      constraints: const BoxConstraints(minWidth: 12),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: scheme.error,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: scheme.surfaceContainerLow,
+                          width: 1.3,
+                        ),
+                      ),
+                      child: Text(
+                        unreadCount > 9 ? '9+' : '$unreadCount',
+                        style: TextStyle(
+                          color: scheme.onError,
+                          fontSize: 8,
+                          height: 1.1,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

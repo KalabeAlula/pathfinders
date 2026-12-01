@@ -8,6 +8,7 @@ import '../../../../app/theme/app_tokens.dart';
 import '../../../../app/widgets/member_avatar.dart';
 import '../../../../core/utils/time_format.dart';
 import '../../../auth/application/auth_providers.dart';
+import '../../../direct_messages/presentation/direct_chat_screen.dart';
 import '../../../location/application/telemetry_providers.dart';
 import '../../../location/domain/device_telemetry.dart';
 import '../../../location/domain/privacy_mode.dart';
@@ -267,52 +268,73 @@ class MemberDetailSheet extends ConsumerWidget {
                     : _privacyLabel(status.privacyMode),
               ),
               const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                      ),
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => DirectChatScreen(
+                              peerId: memberId,
+                              peerMember: member,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.forum_rounded, size: 20),
+                      label: const Text('Message'),
+                    ),
                   ),
-                  onPressed: circle == null
-                      ? null
-                      : () async {
-                          final messenger = ScaffoldMessenger.of(context);
-                          final controller = ref.read(
-                            nudgeControllerProvider(
-                              circle.id,
-                              currentUserId,
-                            ).notifier,
-                          );
-                          final senderName =
-                              snapshot
-                                  ?.memberById(currentUserId)
-                                  ?.profile
-                                  .firstName ??
-                              'Someone';
-                          Navigator.of(context).pop();
-                          try {
-                            await controller.send(
-                              senderId: currentUserId,
-                              senderName: senderName,
-                              targetId: memberId,
-                              targetName: member.profile.firstName,
-                              warmth: warmth,
-                            );
-                          } on NudgeFailure catch (failure) {
-                            messenger.showSnackBar(
-                              SnackBar(content: Text(failure.message)),
-                            );
-                          }
-                        },
-                  icon: Text(
-                    warmth.emoji,
-                    style: const TextStyle(fontSize: 18),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                      ),
+                      onPressed: circle == null
+                          ? null
+                          : () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              final controller = ref.read(
+                                nudgeControllerProvider(
+                                  circle.id,
+                                  currentUserId,
+                                ).notifier,
+                              );
+                              final senderName =
+                                  snapshot
+                                      ?.memberById(currentUserId)
+                                      ?.profile
+                                      .firstName ??
+                                  'Someone';
+                              Navigator.of(context).pop();
+                              try {
+                                await controller.send(
+                                  senderId: currentUserId,
+                                  senderName: senderName,
+                                  targetId: memberId,
+                                  targetName: member.profile.firstName,
+                                  warmth: warmth,
+                                );
+                              } on NudgeFailure catch (failure) {
+                                messenger.showSnackBar(
+                                  SnackBar(content: Text(failure.message)),
+                                );
+                              }
+                            },
+                      icon: Text(
+                        warmth.emoji,
+                        style: const TextStyle(fontSize: 18),
+                      ),
+                      label: Text(warmth.label),
+                    ),
                   ),
-                  label: Text(
-                    'Send ${member.profile.firstName} a '
-                    '${warmth.label.toLowerCase()}',
-                  ),
-                ),
+                ],
               ),
             ],
           ],

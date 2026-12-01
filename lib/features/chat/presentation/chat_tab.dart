@@ -24,9 +24,14 @@ import '../domain/chat_mentions.dart';
 import '../domain/chat_message.dart';
 import '../domain/chat_poll.dart';
 import '../domain/chat_repository.dart';
+import 'widgets/chat_composer.dart';
 import 'widgets/chat_map_preview.dart';
+import 'widgets/gif_bubble.dart';
 import 'widgets/gif_picker_sheet.dart';
+import 'widgets/location_bubble.dart';
 import 'widgets/poll_composer_sheet.dart';
+import 'widgets/swipe_to_reply.dart';
+import 'widgets/text_bubble.dart';
 
 /// The circle's thread: text, shared locations and destination updates.
 ///
@@ -777,7 +782,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                     MediaQuery.viewInsetsOf(context).bottom,
                   ),
                 ),
-                child: _Composer(
+                child: ChatComposer(
                   controller: _text,
                   focusNode: _composerFocus,
                   sending: _sending,
@@ -793,6 +798,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                   onShareLocation: _shareLocation,
                   onPickGif: _pickGif,
                   onStartPoll: _startPoll,
+                  hintText: 'Message the crew',
                 ),
               ),
             ],
@@ -892,7 +898,7 @@ class _MessageRow extends StatelessWidget {
           );
 
     final bubble = switch (message.kind) {
-      ChatMessageKind.locationShare => _LocationBubble(
+      ChatMessageKind.locationShare => LocationBubble(
         message: message,
         bubbleColor: bubbleColor,
         textColor: textColor,
@@ -900,7 +906,7 @@ class _MessageRow extends StatelessWidget {
         quote: quote,
         onTap: onShowLocation,
       ),
-      ChatMessageKind.gif => _GifBubble(
+      ChatMessageKind.gif => GifBubble(
         message: message,
         bubbleColor: bubbleColor,
         textColor: textColor,
@@ -920,7 +926,7 @@ class _MessageRow extends StatelessWidget {
         onVote: onVote,
         onMakeDestination: onMakeDestination,
       ),
-      ChatMessageKind.text || ChatMessageKind.destinationUpdate => _TextBubble(
+      ChatMessageKind.text || ChatMessageKind.destinationUpdate => TextBubble(
         message: message,
         bubbleColor: bubbleColor,
         textColor: textColor,
@@ -1051,7 +1057,7 @@ class _MessageItem extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onLongPress: onLongPress,
-      child: _SwipeToReply(
+      child: SwipeToReply(
         onReply: onReply,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 260),
