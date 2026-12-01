@@ -27,10 +27,12 @@ class ChatComposer extends StatelessWidget {
     required this.onShareLocation,
     required this.onPickGif,
     required this.onStartPoll,
+    required this.onAttachFile,
     this.hintText,
     this.showLocationButton = true,
     this.showGifButton = true,
     this.showPollButton = true,
+    this.showAttachButton = true,
   });
 
   final TextEditingController controller;
@@ -48,10 +50,12 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback onShareLocation;
   final VoidCallback onPickGif;
   final VoidCallback onStartPoll;
+  final VoidCallback onAttachFile;
   final String? hintText;
   final bool showLocationButton;
   final bool showGifButton;
   final bool showPollButton;
+  final bool showAttachButton;
 
   @override
   Widget build(BuildContext context) {
@@ -79,13 +83,13 @@ class ChatComposer extends StatelessWidget {
                     onCancel: onCancelEdit,
                   )
                 : replyingTo == null
-                    ? const SizedBox(width: double.infinity)
-                    : _ComposerNoticeBar(
-                        title: 'Replying to ${replyingTo!.senderFirstName}',
-                        preview: replyingTo!.quotePreview,
-                        cancelTooltip: 'Cancel reply',
-                        onCancel: onCancelReply,
-                      ),
+                ? const SizedBox(width: double.infinity)
+                : _ComposerNoticeBar(
+                    title: 'Replying to ${replyingTo!.senderFirstName}',
+                    preview: replyingTo!.quotePreview,
+                    cancelTooltip: 'Cancel reply',
+                    onCancel: onCancelReply,
+                  ),
           ),
           AnimatedSize(
             duration: const Duration(milliseconds: 160),
@@ -140,12 +144,13 @@ class ChatComposer extends StatelessWidget {
                           textInputAction: TextInputAction.send,
                           onSubmitted: (_) => onSend(),
                           decoration: InputDecoration(
-                            hintText: hintText ??
+                            hintText:
+                                hintText ??
                                 (editingMessage != null
                                     ? 'Edit your message'
                                     : replyingTo == null
-                                        ? 'Message'
-                                        : 'Write a reply'),
+                                    ? 'Message'
+                                    : 'Write a reply'),
                             isDense: true,
                             contentPadding: const EdgeInsets.fromLTRB(
                               0,
@@ -176,6 +181,14 @@ class ChatComposer extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              if (showAttachButton)
+                                _BarAction(
+                                  icon: Icons.attach_file_rounded,
+                                  tooltip: 'Attach file',
+                                  onPressed: sending || sharing
+                                      ? null
+                                      : onAttachFile,
+                                ),
                               if (showGifButton)
                                 _BarAction(
                                   icon: Icons.gif_box_rounded,

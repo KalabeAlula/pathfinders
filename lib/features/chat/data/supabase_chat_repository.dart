@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import 'attachment_service.dart';
 import '../domain/chat_failure.dart';
 import '../domain/chat_gif.dart';
 import '../domain/chat_message.dart';
@@ -25,6 +27,9 @@ class SupabaseChatRepository implements ChatRepository {
 
   final sb.SupabaseClient _client;
   final String circleId;
+
+  /// Service for handling file uploads/downloads
+  late final AttachmentService _attachmentService = AttachmentService(_client);
 
   /// Newest server timestamp in the thread. Incremental fetches start a few
   /// seconds earlier so a transaction that commits late is not skipped.
@@ -53,6 +58,8 @@ class SupabaseChatRepository implements ChatRepository {
   static const _columns =
       'id, sender_id, kind, body, latitude, longitude, place_label, '
       'created_at, mentioned_user_ids, edited_at, reply_to_id, '
+      'attachment_path, attachment_name, attachment_size, attachment_mime, '
+      'attachment_expires_at, attachment_expired, '
       'poll_options:chat_poll_options(id, position, label, latitude, '
       'longitude, place_label, votes:chat_poll_votes(user_id)), '
       'sender:profiles!chat_messages_sender_id_fkey'
@@ -741,6 +748,12 @@ class SupabaseChatRepository implements ChatRepository {
           ) ??
           const [],
       editedAt: _timestamp(row['edited_at']),
+      attachmentPath: _text(row['attachment_path']),
+      attachmentName: _text(row['attachment_name']),
+      attachmentSize: (row['attachment_size'] as num?)?.toInt(),
+      attachmentMime: _text(row['attachment_mime']),
+      attachmentExpiresAt: _timestamp(row['attachment_expires_at']),
+      attachmentExpired: row['attachment_expired'] as bool? ?? false,
     );
   }
 
@@ -766,6 +779,7 @@ class SupabaseChatRepository implements ChatRepository {
           place == null
               ? 'Updated the destination'
               : 'Updated the destination to $place',
+        'file' => _text(reply['attachment_name']) ?? 'File',
         _ => null,
       },
       mediaPreview: switch (kind) {
@@ -819,6 +833,7 @@ class SupabaseChatRepository implements ChatRepository {
     'destination_update' => ChatMessageKind.destinationUpdate,
     'gif' => ChatMessageKind.gif,
     'poll' => ChatMessageKind.poll,
+    'file' => ChatMessageKind.file,
     _ => ChatMessageKind.text,
   };
 
@@ -839,5 +854,80 @@ class SupabaseChatRepository implements ChatRepository {
       _ => null,
     };
     return ChatFailure(message ?? fallback, code: error.code);
+  }
+
+  @override
+  Future<void> sendFile({
+    required String senderId,
+    required Uint8List fileBytes,
+    required String fileName,
+    required String mimeType,
+    ChatMessage? replyTo,
+    ChatSender? localEcho,
+  }) async {
+    // Local echo for optimistic UI
+    ChatMessage? echo;
+    if (localEcho != null) {
+      echo = _echo(
+        senderId: senderId,
+        sender: localEcho,
+        kind: ChatMessageKind.file,
+        replyTo: replyTo,
+      );
+      _pending.add(echo);
+      _wake.add(null);
+    }
+
+    String? uploadedPath;
+    try {
+      // Upload file to storage first
+      uploadedPath = await _attachmentService.uploadFile(
+        fileBytes: fileBytes,
+        fileName: fileName,
+        senderId: senderId,
+        circleId: circleId,
+      );
+
+      // Calculate expiration (5 days from now)
+      final expiresAt = DateTime.now().add(const Duration(days: 5));
+
+      // Insert message row with attachment metadata
+      await _insert(senderId, {
+        'kind': 'file',
+        'attachment_path': uploadedPath,
+        'attachment_name': fileName,
+        'attachment_size': fileBytes.length,
+        'attachment_mime': mimeType,
+        'attachment_expires_at': expiresAt.toUtc().toIso8601String(),
+        'reply_to_id': ?replyTo?.id,
+      }, echo: echo);
+
+      developer.log(
+        'File uploaded: $fileName (${fileBytes.length} bytes)',
+        name: 'pathfinders.chat',
+      );
+    } catch (error) {
+      // Rollback: delete the uploaded file if message insert failed
+      if (uploadedPath != null) {
+        try {
+          await _attachmentService.deleteFile(uploadedPath);
+        } catch (deleteError) {
+          developer.log(
+            'Failed to delete file after message insert error',
+            name: 'pathfinders.chat',
+            error: deleteError,
+          );
+        }
+      }
+
+      _dropEcho(echo);
+
+      if (error is ChatFailure) {
+        rethrow;
+      }
+      throw const ChatFailure(
+        'Could not send that file. Check your connection and try again.',
+      );
+    }
   }
 }

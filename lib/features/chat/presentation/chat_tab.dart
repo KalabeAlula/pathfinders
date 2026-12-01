@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mime/mime.dart';
 
 import '../../../app/navigation/glass_dock.dart';
 import '../../../app/theme/app_tokens.dart';
@@ -24,6 +26,7 @@ import '../domain/chat_mentions.dart';
 import '../domain/chat_message.dart';
 import '../domain/chat_poll.dart';
 import '../domain/chat_repository.dart';
+import 'widgets/attachment_bubble.dart';
 import 'widgets/chat_composer.dart';
 import 'widgets/chat_map_preview.dart';
 import 'widgets/gif_bubble.dart';
@@ -382,6 +385,61 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
             senderId: widget.currentUserId,
             question: draft.question,
             options: draft.options,
+            replyTo: _replyTo,
+            localEcho: _localEcho,
+          );
+      if (!mounted) return;
+      setState(() => _replyTo = null);
+    } on ChatFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _attachFile() async {
+    if (_sending || _sharing || _editing != null) return;
+
+    // Pick file with size limit check
+    final result = await FilePicker.pickFiles(type: FileType.any);
+
+    if (!mounted || result == null || result.isEmpty) return;
+
+    final file = result.first;
+
+    // For FilePicker 13.x, we need to read the file manually
+    final bytes = file.readAsBytes != null ? await file.readAsBytes!() : null;
+    final name = file.name;
+
+    if (bytes == null) {
+      setState(() => _error = 'Could not read the selected file');
+      return;
+    }
+
+    // Check file size (15 MB max)
+    if (bytes.length > 15 * 1024 * 1024) {
+      setState(() => _error = 'File is too large (max 15 MB)');
+      return;
+    }
+
+    // Determine MIME type
+    final mimeType =
+        lookupMimeType(name, headerBytes: bytes) ?? 'application/octet-stream';
+
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+
+    try {
+      await ref
+          .read(chatRepositoryProvider(widget.circleId))
+          .sendFile(
+            senderId: widget.currentUserId,
+            fileBytes: bytes,
+            fileName: name,
+            mimeType: mimeType,
             replyTo: _replyTo,
             localEcho: _localEcho,
           );
@@ -798,6 +856,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                   onShareLocation: _shareLocation,
                   onPickGif: _pickGif,
                   onStartPoll: _startPoll,
+                  onAttachFile: _attachFile,
                   hintText: 'Message the crew',
                 ),
               ),
@@ -907,6 +966,14 @@ class _MessageRow extends StatelessWidget {
         onTap: onShowLocation,
       ),
       ChatMessageKind.gif => GifBubble(
+        message: message,
+        bubbleColor: bubbleColor,
+        textColor: textColor,
+        mutedColor: mutedColor,
+        quote: quote,
+        isMine: isMine,
+      ),
+      ChatMessageKind.file => AttachmentBubble(
         message: message,
         bubbleColor: bubbleColor,
         textColor: textColor,

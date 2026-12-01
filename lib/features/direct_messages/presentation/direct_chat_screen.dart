@@ -72,6 +72,11 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
     // Polls might not make sense in DMs, so we can disable this
   }
 
+  void _attachFile() {
+    // TODO: Implement file attachment for DMs
+    // Will follow same pattern as group chat once DM repository is ready
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -207,6 +212,7 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
               onShareLocation: _shareLocation,
               onPickGif: _pickGif,
               onStartPoll: _startPoll,
+              onAttachFile: _attachFile,
               hintText: peer != null
                   ? 'Message ${peer.profile.firstName}'
                   : 'Message',

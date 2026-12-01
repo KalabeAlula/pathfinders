@@ -1,7 +1,7 @@
 import '../../location/domain/geo_point.dart';
 import 'chat_poll.dart';
 
-enum ChatMessageKind { text, locationShare, destinationUpdate, gif, poll }
+enum ChatMessageKind { text, locationShare, destinationUpdate, gif, poll, file }
 
 /// The message a reply quotes.
 ///
@@ -47,6 +47,12 @@ class ChatMessage {
     this.replyTo,
     this.mentionedUserIds = const [],
     this.editedAt,
+    this.attachmentPath,
+    this.attachmentName,
+    this.attachmentSize,
+    this.attachmentMime,
+    this.attachmentExpiresAt,
+    this.attachmentExpired = false,
   });
 
   final String id;
@@ -76,6 +82,14 @@ class ChatMessage {
   /// Set by the database whenever the body or its mentions change.
   final DateTime? editedAt;
 
+  // Attachment fields (5-day expiring files)
+  final String? attachmentPath;
+  final String? attachmentName;
+  final int? attachmentSize;
+  final String? attachmentMime;
+  final DateTime? attachmentExpiresAt;
+  final bool attachmentExpired;
+
   bool get hasLocation => latitude != null && longitude != null;
 
   GeoPoint? get point =>
@@ -87,13 +101,39 @@ class ChatMessage {
 
   bool get isPoll => kind == ChatMessageKind.poll;
 
+  bool get isFile => kind == ChatMessageKind.file;
+
   bool get isEdited => editedAt != null;
+
+  /// Format file size for display (e.g., "2.4 MB")
+  String get attachmentSizeFormatted {
+    if (attachmentSize == null) return '';
+    final kb = attachmentSize! / 1024;
+    if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+    final mb = kb / 1024;
+    return '${mb.toStringAsFixed(1)} MB';
+  }
+
+  /// Days until attachment expires (null if no attachment or already expired)
+  int? get daysUntilExpiration {
+    if (attachmentExpiresAt == null || attachmentExpired) return null;
+    final now = DateTime.now();
+    if (attachmentExpiresAt!.isBefore(now)) return 0;
+    return attachmentExpiresAt!.difference(now).inDays;
+  }
+
+  /// Whether the attachment is still accessible
+  bool get attachmentIsAvailable =>
+      attachmentPath != null &&
+      !attachmentExpired &&
+      (attachmentExpiresAt?.isAfter(DateTime.now()) ?? false);
 
   bool mentions(String userId) => mentionedUserIds.contains(userId);
 
   /// One-line summary used when this message is quoted in a reply.
   String get quotePreview {
     if (isGif) return 'GIF';
+    if (isFile) return attachmentName ?? 'File';
     final body = text;
     if (body != null) return body;
     final place = placeLabel;
@@ -105,7 +145,9 @@ class ChatMessage {
             ? 'Updated the destination'
             : 'Updated the destination to $place',
       ChatMessageKind.poll => 'Vote',
-      ChatMessageKind.text || ChatMessageKind.gif => 'Message',
+      ChatMessageKind.text ||
+      ChatMessageKind.gif ||
+      ChatMessageKind.file => 'Message',
     };
   }
 
@@ -127,6 +169,12 @@ class ChatMessage {
     mentionedUserIds: mentionedUserIds,
     createdAt: createdAt,
     editedAt: editedAt,
+    attachmentPath: attachmentPath,
+    attachmentName: attachmentName,
+    attachmentSize: attachmentSize,
+    attachmentMime: attachmentMime,
+    attachmentExpiresAt: attachmentExpiresAt,
+    attachmentExpired: attachmentExpired,
   );
 
   String get senderFirstName => senderName.split(' ').first;

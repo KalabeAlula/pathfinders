@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'chat_message.dart';
 import 'chat_poll.dart';
 
@@ -74,4 +76,16 @@ abstract interface class ChatRepository {
 
   /// Removes one of the caller's own text messages.
   Future<void> deleteMessage(String messageId);
+
+  /// Uploads a file and sends it as a message. The file is uploaded to
+  /// Supabase Storage first, then a message row is inserted with the path.
+  /// If message insert fails, the storage file is deleted (rollback).
+  Future<void> sendFile({
+    required String senderId,
+    required Uint8List fileBytes,
+    required String fileName,
+    required String mimeType,
+    ChatMessage? replyTo,
+    ChatSender? localEcho,
+  });
 }

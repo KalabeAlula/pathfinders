@@ -107,6 +107,7 @@ String chatNotificationBody(ChatMessage message) => switch (message.kind) {
   ChatMessageKind.destinationUpdate => '📍 Updated the destination',
   ChatMessageKind.gif => 'Sent a GIF',
   ChatMessageKind.poll => '🗳️ Started a vote',
+  ChatMessageKind.file => '📎 ${message.attachmentName ?? "Sent a file"}',
 };
 
 /// The circle a notification payload points at, or null for payloads this
