@@ -18,9 +18,20 @@ class DmCache {
   final String threadId;
   final ThreadFileStore _store;
 
+  static final Map<String, List<DmMessage>> _memoryCache = {};
+
   static int get maxEntries => kIsWeb ? 50 : 100;
 
+  /// Synchronous hot-cache lookup so reopening a DM emits on frame 1 without
+  /// waiting on an async disk read.
+  List<DmMessage>? readMemory() => _memoryCache[threadId];
+
+  static void clearMemory() => _memoryCache.clear();
+
   Future<List<DmMessage>?> read() async {
+    final inMemory = _memoryCache[threadId];
+    if (inMemory != null) return inMemory;
+
     final raw = await _store.read();
     if (raw == null) return null;
 
@@ -41,6 +52,7 @@ class DmCache {
         continue;
       }
     }
+    _memoryCache[threadId] = List.unmodifiable(messages);
     return messages;
   }
 
@@ -50,6 +62,7 @@ class DmCache {
           ? messages.length - maxEntries
           : 0;
       final tail = messages.sublist(start);
+      _memoryCache[threadId] = List.unmodifiable(tail);
       final encoded = jsonEncode([
         for (final message in tail) _encodeMessage(message),
       ]);
@@ -59,7 +72,10 @@ class DmCache {
     }
   }
 
-  Future<void> clear() => _store.clear();
+  Future<void> clear() {
+    _memoryCache.remove(threadId);
+    return _store.clear();
+  }
 
   static Map<String, Object?> _encodeMessage(DmMessage m) => {
     'id': m.id,

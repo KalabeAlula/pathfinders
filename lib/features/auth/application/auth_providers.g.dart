@@ -89,7 +89,7 @@ final class AuthRepositoryProvider
   }
 }
 
-String _$authRepositoryHash() => r'e250063afa9b4c2b12a0a86d6b995516fe0ab0ae';
+String _$authRepositoryHash() => r'810f02fe91f9ad5582b8c6b5f4471a3d6bbc249c';
 
 @ProviderFor(authSession)
 final authSessionProvider = AuthSessionProvider._();

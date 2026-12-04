@@ -71,7 +71,7 @@ final class CircleRepositoryProvider
   }
 }
 
-String _$circleRepositoryHash() => r'dbc3381f6222e04fb4df9634fb441e2f7c0726aa';
+String _$circleRepositoryHash() => r'7ca7f25a68f82488b3d0b0959a2cd226efd9ca91';
 
 final class CircleRepositoryFamily extends $Family
     with $FunctionalFamilyOverride<CircleRepository, String> {
@@ -348,7 +348,7 @@ final class ActiveCircleControllerProvider
 }
 
 String _$activeCircleControllerHash() =>
-    r'ad6d4867a4642b764252bc3130f3360e10842bd0';
+    r'824fb8e21816f2cb1eff79fa11dd502ac7ca57ac';
 
 /// The group currently on screen. A saved id wins only while it still matches
 /// a membership; otherwise the oldest group is used so a removed group cannot

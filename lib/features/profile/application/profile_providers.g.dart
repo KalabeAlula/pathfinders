@@ -72,7 +72,7 @@ final class ProfileRepositoryProvider
   }
 }
 
-String _$profileRepositoryHash() => r'f011467c10feb078f73beb4dcebd3f9a12a7b070';
+String _$profileRepositoryHash() => r'fa77d1ac69138cfd54411409c0b6e066e81ca4a7';
 
 final class ProfileRepositoryFamily extends $Family
     with $FunctionalFamilyOverride<ProfileRepository, String> {

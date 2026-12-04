@@ -8,17 +8,67 @@ part of 'dm_providers.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// Repository for a specific DM thread
+
+@ProviderFor(dmThreadMapStore)
+final dmThreadMapStoreProvider = DmThreadMapStoreProvider._();
+
+final class DmThreadMapStoreProvider
+    extends
+        $FunctionalProvider<
+          DmThreadMapStore,
+          DmThreadMapStore,
+          DmThreadMapStore
+        >
+    with $Provider<DmThreadMapStore> {
+  DmThreadMapStoreProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'dmThreadMapStoreProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$dmThreadMapStoreHash();
+
+  @$internal
+  @override
+  $ProviderElement<DmThreadMapStore> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  DmThreadMapStore create(Ref ref) {
+    return dmThreadMapStore(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(DmThreadMapStore value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<DmThreadMapStore>(value),
+    );
+  }
+}
+
+String _$dmThreadMapStoreHash() => r'1a7df7bed6be53f369288581f9c5b060a1614f4e';
+
+/// Repository for a specific DM thread. Watches [currentUserIdProvider] so
+/// signing out disposes all in-memory thread state.
 
 @ProviderFor(dmRepository)
 final dmRepositoryProvider = DmRepositoryFamily._();
 
-/// Repository for a specific DM thread
+/// Repository for a specific DM thread. Watches [currentUserIdProvider] so
+/// signing out disposes all in-memory thread state.
 
 final class DmRepositoryProvider
     extends $FunctionalProvider<DmRepository, DmRepository, DmRepository>
     with $Provider<DmRepository> {
-  /// Repository for a specific DM thread
+  /// Repository for a specific DM thread. Watches [currentUserIdProvider] so
+  /// signing out disposes all in-memory thread state.
   DmRepositoryProvider._({
     required DmRepositoryFamily super.from,
     required String super.argument,
@@ -70,9 +120,10 @@ final class DmRepositoryProvider
   }
 }
 
-String _$dmRepositoryHash() => r'e3ccf0b3259e390f8eaa280803a14bf6f9644007';
+String _$dmRepositoryHash() => r'826626f970aabf03d78a0f1aaa15a36d8e8e8d2a';
 
-/// Repository for a specific DM thread
+/// Repository for a specific DM thread. Watches [currentUserIdProvider] so
+/// signing out disposes all in-memory thread state.
 
 final class DmRepositoryFamily extends $Family
     with $FunctionalFamilyOverride<DmRepository, String> {
@@ -85,7 +136,8 @@ final class DmRepositoryFamily extends $Family
         isAutoDispose: false,
       );
 
-  /// Repository for a specific DM thread
+  /// Repository for a specific DM thread. Watches [currentUserIdProvider] so
+  /// signing out disposes all in-memory thread state.
 
   DmRepositoryProvider call(String threadId) =>
       DmRepositoryProvider._(argument: threadId, from: this);
@@ -94,12 +146,14 @@ final class DmRepositoryFamily extends $Family
   String toString() => r'dmRepositoryProvider';
 }
 
-/// Stream of messages in a specific DM thread
+/// Stream of messages in a specific DM thread, kept alive for visited threads
+/// so reopening a DM renders instantaneously with zero loading spinner.
 
 @ProviderFor(dmMessages)
 final dmMessagesProvider = DmMessagesFamily._();
 
-/// Stream of messages in a specific DM thread
+/// Stream of messages in a specific DM thread, kept alive for visited threads
+/// so reopening a DM renders instantaneously with zero loading spinner.
 
 final class DmMessagesProvider
     extends
@@ -109,14 +163,15 @@ final class DmMessagesProvider
           Stream<List<DmMessage>>
         >
     with $FutureModifier<List<DmMessage>>, $StreamProvider<List<DmMessage>> {
-  /// Stream of messages in a specific DM thread
+  /// Stream of messages in a specific DM thread, kept alive for visited threads
+  /// so reopening a DM renders instantaneously with zero loading spinner.
   DmMessagesProvider._({
     required DmMessagesFamily super.from,
     required String super.argument,
   }) : super(
          retry: null,
          name: r'dmMessagesProvider',
-         isAutoDispose: true,
+         isAutoDispose: false,
          dependencies: null,
          $allTransitiveDependencies: null,
        );
@@ -154,9 +209,10 @@ final class DmMessagesProvider
   }
 }
 
-String _$dmMessagesHash() => r'a7febed00b27cfbc24840b3341097b2303db1b9a';
+String _$dmMessagesHash() => r'017e2d3c750ae756f31667cddb20cc0ab9a97f26';
 
-/// Stream of messages in a specific DM thread
+/// Stream of messages in a specific DM thread, kept alive for visited threads
+/// so reopening a DM renders instantaneously with zero loading spinner.
 
 final class DmMessagesFamily extends $Family
     with $FunctionalFamilyOverride<Stream<List<DmMessage>>, String> {
@@ -166,10 +222,11 @@ final class DmMessagesFamily extends $Family
         name: r'dmMessagesProvider',
         dependencies: null,
         $allTransitiveDependencies: null,
-        isAutoDispose: true,
+        isAutoDispose: false,
       );
 
-  /// Stream of messages in a specific DM thread
+  /// Stream of messages in a specific DM thread, kept alive for visited threads
+  /// so reopening a DM renders instantaneously with zero loading spinner.
 
   DmMessagesProvider call(String threadId) =>
       DmMessagesProvider._(argument: threadId, from: this);
@@ -178,25 +235,28 @@ final class DmMessagesFamily extends $Family
   String toString() => r'dmMessagesProvider';
 }
 
-/// Get or create a thread between two users
+/// Get or create a thread between two users, kept alive and persisted to
+/// [DmThreadMapStore] so future opens resolve synchronously on frame 1.
 
 @ProviderFor(dmThreadForPeer)
 final dmThreadForPeerProvider = DmThreadForPeerFamily._();
 
-/// Get or create a thread between two users
+/// Get or create a thread between two users, kept alive and persisted to
+/// [DmThreadMapStore] so future opens resolve synchronously on frame 1.
 
 final class DmThreadForPeerProvider
     extends
         $FunctionalProvider<AsyncValue<DmThread>, DmThread, FutureOr<DmThread>>
     with $FutureModifier<DmThread>, $FutureProvider<DmThread> {
-  /// Get or create a thread between two users
+  /// Get or create a thread between two users, kept alive and persisted to
+  /// [DmThreadMapStore] so future opens resolve synchronously on frame 1.
   DmThreadForPeerProvider._({
     required DmThreadForPeerFamily super.from,
     required String super.argument,
   }) : super(
          retry: null,
          name: r'dmThreadForPeerProvider',
-         isAutoDispose: true,
+         isAutoDispose: false,
          dependencies: null,
          $allTransitiveDependencies: null,
        );
@@ -233,9 +293,10 @@ final class DmThreadForPeerProvider
   }
 }
 
-String _$dmThreadForPeerHash() => r'ed01e82eb3e4c9dd58f840726fba917bc95c696a';
+String _$dmThreadForPeerHash() => r'130b7c48d773c2ded0e62616348cffc22196cbb5';
 
-/// Get or create a thread between two users
+/// Get or create a thread between two users, kept alive and persisted to
+/// [DmThreadMapStore] so future opens resolve synchronously on frame 1.
 
 final class DmThreadForPeerFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<DmThread>, String> {
@@ -245,10 +306,11 @@ final class DmThreadForPeerFamily extends $Family
         name: r'dmThreadForPeerProvider',
         dependencies: null,
         $allTransitiveDependencies: null,
-        isAutoDispose: true,
+        isAutoDispose: false,
       );
 
-  /// Get or create a thread between two users
+  /// Get or create a thread between two users, kept alive and persisted to
+  /// [DmThreadMapStore] so future opens resolve synchronously on frame 1.
 
   DmThreadForPeerProvider call(String peerId) =>
       DmThreadForPeerProvider._(argument: peerId, from: this);

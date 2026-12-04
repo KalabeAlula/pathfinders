@@ -294,15 +294,31 @@ class SupabaseDmRepository implements DmRepository {
           unawaited(refresh());
         }
       });
+      // Emit in-memory hot cache synchronously on frame 1 so reopening a
+      // visited DM never flashes a loading spinner.
+      final hot = _lastMessages.isNotEmpty
+          ? _lastMessages
+          : _cache?.readMemory();
+      if (hot != null && hot.isNotEmpty && !out.isClosed) {
+        messages = hot;
+        _lastMessages = hot;
+        _cursor = hot
+            .map((m) => m.createdAt)
+            .reduce((a, b) => a.isAfter(b) ? a : b);
+        emitMessages();
+      }
+
       unawaited(() async {
-        final cached = await _cache?.read();
-        if (cached != null && cached.isNotEmpty && !out.isClosed) {
-          messages = cached;
-          _lastMessages = cached;
-          _cursor = cached
-              .map((m) => m.createdAt)
-              .reduce((a, b) => a.isAfter(b) ? a : b);
-          emitMessages();
+        if (messages.isEmpty) {
+          final cached = await _cache?.read();
+          if (cached != null && cached.isNotEmpty && !out.isClosed) {
+            messages = cached;
+            _lastMessages = cached;
+            _cursor = cached
+                .map((m) => m.createdAt)
+                .reduce((a, b) => a.isAfter(b) ? a : b);
+            emitMessages();
+          }
         }
         await refresh();
       }());

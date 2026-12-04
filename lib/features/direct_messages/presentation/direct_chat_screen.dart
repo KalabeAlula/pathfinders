@@ -65,12 +65,23 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
   String? _highlightedId;
   Timer? _highlightTimer;
   bool _loadingOlder = false;
+  bool _markedInitialRead = false;
+  String? _lastMarkedPeerMessageId;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    _initThread();
+    final currentUserId = ref.read(currentUserIdProvider);
+    if (currentUserId != null) {
+      _threadId =
+          ref.read(dmThreadForPeerProvider(widget.peerId)).value?.id ??
+          ref.read(dmThreadMapStoreProvider).read(currentUserId, widget.peerId);
+    }
+    if (_threadId != null) {
+      _markReadOnce(_threadId!);
+    }
+    unawaited(_resolveThread());
   }
 
   void _onScroll() {
@@ -92,23 +103,16 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
     }
   }
 
-  Future<void> _initThread() async {
+  Future<void> _resolveThread() async {
     try {
-      developer.log(
-        'Initializing DM thread with peer ${widget.peerId}',
-        name: 'pathfinders.dm.screen',
-      );
       final thread = await ref.read(
         dmThreadForPeerProvider(widget.peerId).future,
       );
-      developer.log(
-        'DM thread loaded: ${thread.id}',
-        name: 'pathfinders.dm.screen',
-      );
-      if (mounted) {
+      if (!mounted) return;
+      if (_threadId != thread.id) {
         setState(() => _threadId = thread.id);
-        unawaited(_markRead());
       }
+      _markReadOnce(thread.id);
     } catch (error, stack) {
       developer.log(
         'Failed to initialize DM thread',
@@ -116,15 +120,24 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
         error: error,
         stackTrace: stack,
       );
-      if (mounted) {
+      if (mounted && _threadId == null) {
         setState(() => _error = 'Failed to load conversation: $error');
       }
     }
   }
 
-  Future<void> _markRead() async {
-    final threadId = _threadId;
-    if (threadId == null) return;
+  void _markReadOnce(String threadId, {String? latestPeerMessageId}) {
+    if (latestPeerMessageId != null) {
+      if (_lastMarkedPeerMessageId == latestPeerMessageId) return;
+      _lastMarkedPeerMessageId = latestPeerMessageId;
+    } else {
+      if (_markedInitialRead) return;
+      _markedInitialRead = true;
+    }
+    unawaited(_markRead(threadId));
+  }
+
+  Future<void> _markRead(String threadId) async {
     try {
       await ref.read(dmRepositoryProvider(threadId)).markThreadRead(threadId);
     } catch (_) {
@@ -585,10 +598,26 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
     final status = peer?.status;
     final online = status?.isOnlineAt(now) ?? false;
 
-    final threadId = _threadId;
-    final messages = threadId != null
-        ? ref.watch(dmMessagesProvider(threadId))
+    final resolvedThreadId =
+        _threadId ??
+        ref.watch(dmThreadForPeerProvider(widget.peerId)).value?.id;
+    final messages = resolvedThreadId != null
+        ? ref.watch(dmMessagesProvider(resolvedThreadId))
         : const AsyncValue<List<DmMessage>>.loading();
+
+    if (resolvedThreadId != null) {
+      ref.listen(dmMessagesProvider(resolvedThreadId), (_, next) {
+        final items = next.value;
+        if (items == null || items.isEmpty || currentUserId == null) return;
+        for (var i = items.length - 1; i >= 0; i--) {
+          final m = items[i];
+          if (m.senderId != currentUserId) {
+            _markReadOnce(resolvedThreadId, latestPeerMessageId: m.id);
+            break;
+          }
+        }
+      });
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -741,7 +770,14 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
                       ),
                       const SizedBox(height: 16),
                       TextButton.icon(
-                        onPressed: () => _initThread(),
+                        onPressed: () {
+                          final id = resolvedThreadId;
+                          if (id != null) {
+                            ref.invalidate(dmMessagesProvider(id));
+                          } else {
+                            unawaited(_resolveThread());
+                          }
+                        },
                         icon: const Icon(Icons.refresh_rounded),
                         label: const Text('Retry'),
                       ),

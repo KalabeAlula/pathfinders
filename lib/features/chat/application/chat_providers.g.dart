@@ -107,7 +107,7 @@ final class ChatRepositoryProvider
   }
 }
 
-String _$chatRepositoryHash() => r'76e2014cd340fe8283cc86c1a5bac1148a4db892';
+String _$chatRepositoryHash() => r'eb8dd319e16c2a4efc3f21521aa1e10826a99642';
 
 final class ChatRepositoryFamily extends $Family
     with $FunctionalFamilyOverride<ChatRepository, String> {
