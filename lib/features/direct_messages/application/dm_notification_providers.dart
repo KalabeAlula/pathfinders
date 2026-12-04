@@ -43,10 +43,14 @@ class DmNotificationRouter {
   (String?, String?) _parseDmPayload(String payload) {
     try {
       final decoded = jsonDecode(payload);
-      if (decoded is Map<String, dynamic> && decoded['kind'] == 'dm') {
+      if (decoded is Map<String, dynamic> &&
+          (decoded['kind'] == 'dm' || decoded['type'] == 'dm')) {
         final threadId = decoded['thread_id'];
-        final peerId = decoded['peer_id'];
-        if (threadId is String && peerId is String) {
+        final peerId = decoded['peer_id'] ?? decoded['sender_id'];
+        if (threadId is String &&
+            threadId.isNotEmpty &&
+            peerId is String &&
+            peerId.isNotEmpty) {
           return (threadId, peerId);
         }
       }

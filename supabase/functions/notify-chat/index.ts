@@ -268,8 +268,10 @@ async function handleDirectMessage(payload: any): Promise<Response> {
   const senderName = sender?.display_name ?? "A friend";
   const accessToken = await fcmAccessToken(account);
   const data = {
+    type: "dm",
     kind: "dm",
     thread_id: record.thread_id,
+    sender_id: record.sender_id,
     peer_id: record.sender_id,
     sender_name: senderName,
     body: text,

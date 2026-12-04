@@ -68,8 +68,10 @@ class ChatNotification {
       title: title,
       body: body,
       payload: jsonEncode({
+        'type': 'dm',
         'kind': 'dm',
         'thread_id': threadId,
+        'sender_id': peerId,
         'peer_id': peerId,
       }),
     );

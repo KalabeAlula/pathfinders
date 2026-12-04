@@ -18,7 +18,8 @@ class SupabaseDmRepository implements DmRepository {
   final String threadId;
 
   DateTime? _cursor;
-  final List<DmMessage> _pending = [];
+  final List<_PendingEcho> _pending = [];
+  final Set<String> _confirmedIds = {};
   final StreamController<void> _wake = StreamController<void>.broadcast();
   bool _needsFullFetch = true;
 
@@ -32,10 +33,6 @@ class SupabaseDmRepository implements DmRepository {
       'attachment_expires_at, attachment_expired, '
       'sender:profiles!direct_messages_sender_id_fkey'
       '(display_name, avatar_color)';
-
-  static const _replyColumns =
-      'id, sender_id, kind, body, place_label, '
-      'sender:profiles!direct_messages_sender_id_fkey(display_name)';
 
   @override
   void forceRefresh(String threadId) {
@@ -89,14 +86,19 @@ class SupabaseDmRepository implements DmRepository {
               name: 'pathfinders.dm',
             );
             if (!out.isClosed) {
-              out.add([...messages, ..._pending]);
+              out.add([...messages, ..._pending.map((p) => p.message)]);
             }
-          } catch (error) {
+          } catch (error, stack) {
             developer.log(
               'Could not refresh DM thread',
               name: 'pathfinders.dm',
               error: error,
+              stackTrace: stack,
             );
+            if (!out.isClosed) {
+              out.addError(error, stack);
+            }
+            return; // Stop retrying on error
           }
         } while (fetchAgain);
       } finally {
@@ -127,6 +129,10 @@ class SupabaseDmRepository implements DmRepository {
             )
             ..onBroadcast(event: '*', callback: (message) => onChange(message))
             ..subscribe((status, error) {
+              developer.log(
+                'Realtime subscription status: $status, error: $error',
+                name: 'pathfinders.dm',
+              );
               if (status != sb.RealtimeSubscribeStatus.channelError &&
                   status != sb.RealtimeSubscribeStatus.timedOut) {
                 return;
@@ -154,12 +160,28 @@ class SupabaseDmRepository implements DmRepository {
   }
 
   Future<List<DmMessage>> _fetch() async {
+    developer.log(
+      'Fetching all messages for thread $threadId',
+      name: 'pathfinders.dm',
+    );
+
     final response = await _client
         .from('direct_messages')
-        .select('$_columns, reply_to($_replyColumns)')
+        .select('''
+          $_columns,
+          reply_to:direct_messages!reply_to_id(
+            id, sender_id, kind, body, place_label, attachment_name,
+            sender:profiles!direct_messages_sender_id_fkey(display_name)
+          )
+        ''')
         .eq('thread_id', threadId)
         .order('created_at', ascending: false)
         .limit(200);
+
+    developer.log(
+      'Received ${response.length} rows from database',
+      name: 'pathfinders.dm',
+    );
 
     final messages = <DmMessage>[];
     for (final row in response) {
@@ -173,6 +195,14 @@ class SupabaseDmRepository implements DmRepository {
           .reduce((a, b) => a.isAfter(b) ? a : b);
     }
 
+    // Return chronological order (oldest -> newest) for reverse: true ListView.
+    messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+
+    developer.log(
+      'Parsed ${messages.length} valid messages',
+      name: 'pathfinders.dm',
+    );
+
     return messages;
   }
 
@@ -183,7 +213,13 @@ class SupabaseDmRepository implements DmRepository {
     final since = cursor.subtract(_cursorOverlap);
     final response = await _client
         .from('direct_messages')
-        .select('$_columns, reply_to($_replyColumns)')
+        .select('''
+          $_columns,
+          reply_to:direct_messages!reply_to_id(
+            id, sender_id, kind, body, place_label, attachment_name,
+            sender:profiles!direct_messages_sender_id_fkey(display_name)
+          )
+        ''')
         .eq('thread_id', threadId)
         .gte('created_at', since.toIso8601String())
         .order('created_at', ascending: false)
@@ -207,8 +243,9 @@ class SupabaseDmRepository implements DmRepository {
       unique[m.id] = m;
     }
 
+    // Keep chronological order (oldest -> newest).
     final result = unique.values.toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
 
     return result;
   }
@@ -230,13 +267,24 @@ class SupabaseDmRepository implements DmRepository {
         final replySenderName = replySender is Map<String, dynamic>
             ? (replySender['display_name'] as String?) ?? 'Unknown'
             : 'Unknown';
+        final replyKind = replyToData['kind'] as String?;
+        final replyPlace = replyToData['place_label'] as String?;
 
         replyTo = ChatMessageReply(
           id: replyToData['id'] as String,
           senderId: replyToData['sender_id'] as String,
           senderName: replySenderName,
-          text: replyToData['body'] as String?,
-          mediaPreview: replyToData['place_label'] as String?,
+          text: switch (replyKind) {
+            'text' => replyToData['body'] as String?,
+            'file' => replyToData['attachment_name'] as String? ?? 'File',
+            _ => null,
+          },
+          mediaPreview: switch (replyKind) {
+            'location_share' =>
+              replyPlace == null ? 'Shared a location' : 'Shared $replyPlace',
+            'gif' => 'GIF',
+            _ => null,
+          },
         );
       }
 
@@ -244,7 +292,7 @@ class SupabaseDmRepository implements DmRepository {
         ...row,
         'sender_name': senderName,
         'sender_avatar_color': senderColor,
-        if (replyTo != null) 'reply_to': replyTo,
+        'reply_to': ?replyTo,
       });
     } catch (error) {
       developer.log(
@@ -257,8 +305,34 @@ class SupabaseDmRepository implements DmRepository {
   }
 
   void _dropConfirmed(List<DmMessage> messages) {
-    final ids = messages.map((m) => m.id).toSet();
-    _pending.removeWhere((m) => ids.contains(m.id));
+    _confirmedIds
+      ..clear()
+      ..addAll(messages.map((m) => m.id));
+    _pending.removeWhere(
+      (p) => _confirmedIds.contains(p.confirmedId ?? p.message.id),
+    );
+  }
+
+  void _confirmPending(String? tempId, String? realId) {
+    if (tempId == null) return;
+    if (realId == null || _confirmedIds.contains(realId)) {
+      _pending.removeWhere((p) => p.tempId == tempId);
+      _wake.add(null);
+      return;
+    }
+    for (final p in _pending) {
+      if (p.tempId == tempId) {
+        p.confirmedId = realId;
+        break;
+      }
+    }
+    _wake.add(null);
+  }
+
+  void _removePending(String? tempId) {
+    if (tempId == null) return;
+    _pending.removeWhere((p) => p.tempId == tempId);
+    _wake.add(null);
   }
 
   @override
@@ -276,9 +350,11 @@ class SupabaseDmRepository implements DmRepository {
     final trimmed = text.trim();
     if (trimmed.isEmpty) throw DmFailure('Message cannot be empty');
 
+    String? tempId;
     if (localEcho != null) {
+      tempId = _tempId();
       final echo = DmMessage(
-        id: _tempId(),
+        id: tempId,
         threadId: threadId,
         senderId: senderId,
         senderName: localEcho.displayName,
@@ -286,22 +362,31 @@ class SupabaseDmRepository implements DmRepository {
         kind: ChatMessageKind.text,
         text: trimmed,
         createdAt: DateTime.now(),
-        replyTo: replyTo?.toChatMessage().replyTo,
+        replyTo: replyTo?.toReply(),
       );
-      _pending.add(echo);
+      _pending.add(_PendingEcho(tempId, echo));
       _wake.add(null);
     }
 
     try {
-      await _client.from('direct_messages').insert({
-        'thread_id': threadId,
-        'sender_id': senderId,
-        'kind': 'text',
-        'body': trimmed,
-        if (replyTo != null) 'reply_to_id': replyTo.id,
-      });
+      final inserted = await _client
+          .from('direct_messages')
+          .insert({
+            'thread_id': threadId,
+            'sender_id': senderId,
+            'kind': 'text',
+            'body': trimmed,
+            if (replyTo != null) 'reply_to_id': replyTo.id,
+          })
+          .select('id')
+          .single();
+      _confirmPending(tempId, inserted['id'] as String?);
     } on sb.PostgrestException catch (e) {
+      _removePending(tempId);
       throw DmFailure(e.message);
+    } catch (_) {
+      _removePending(tempId);
+      rethrow;
     }
   }
 
@@ -319,9 +404,11 @@ class SupabaseDmRepository implements DmRepository {
       throw DmFailure('Repository initialized for different thread');
     }
 
+    String? tempId;
     if (localEcho != null) {
+      tempId = _tempId();
       final echo = DmMessage(
-        id: _tempId(),
+        id: tempId,
         threadId: threadId,
         senderId: senderId,
         senderName: localEcho.displayName,
@@ -331,24 +418,33 @@ class SupabaseDmRepository implements DmRepository {
         longitude: longitude,
         placeLabel: placeLabel,
         createdAt: DateTime.now(),
-        replyTo: replyTo?.toChatMessage().replyTo,
+        replyTo: replyTo?.toReply(),
       );
-      _pending.add(echo);
+      _pending.add(_PendingEcho(tempId, echo));
       _wake.add(null);
     }
 
     try {
-      await _client.from('direct_messages').insert({
-        'thread_id': threadId,
-        'sender_id': senderId,
-        'kind': 'location_share',
-        'latitude': latitude,
-        'longitude': longitude,
-        if (placeLabel != null) 'place_label': placeLabel,
-        if (replyTo != null) 'reply_to_id': replyTo.id,
-      });
+      final inserted = await _client
+          .from('direct_messages')
+          .insert({
+            'thread_id': threadId,
+            'sender_id': senderId,
+            'kind': 'location_share',
+            'latitude': latitude,
+            'longitude': longitude,
+            'place_label': ?placeLabel,
+            if (replyTo != null) 'reply_to_id': replyTo.id,
+          })
+          .select('id')
+          .single();
+      _confirmPending(tempId, inserted['id'] as String?);
     } on sb.PostgrestException catch (e) {
+      _removePending(tempId);
       throw DmFailure(e.message);
+    } catch (_) {
+      _removePending(tempId);
+      rethrow;
     }
   }
 
@@ -364,9 +460,11 @@ class SupabaseDmRepository implements DmRepository {
       throw DmFailure('Repository initialized for different thread');
     }
 
+    String? tempId;
     if (localEcho != null) {
+      tempId = _tempId();
       final echo = DmMessage(
-        id: _tempId(),
+        id: tempId,
         threadId: threadId,
         senderId: senderId,
         senderName: localEcho.displayName,
@@ -374,22 +472,31 @@ class SupabaseDmRepository implements DmRepository {
         kind: ChatMessageKind.gif,
         gifUrl: url,
         createdAt: DateTime.now(),
-        replyTo: replyTo?.toChatMessage().replyTo,
+        replyTo: replyTo?.toReply(),
       );
-      _pending.add(echo);
+      _pending.add(_PendingEcho(tempId, echo));
       _wake.add(null);
     }
 
     try {
-      await _client.from('direct_messages').insert({
-        'thread_id': threadId,
-        'sender_id': senderId,
-        'kind': 'gif',
-        'body': url,
-        if (replyTo != null) 'reply_to_id': replyTo.id,
-      });
+      final inserted = await _client
+          .from('direct_messages')
+          .insert({
+            'thread_id': threadId,
+            'sender_id': senderId,
+            'kind': 'gif',
+            'body': url,
+            if (replyTo != null) 'reply_to_id': replyTo.id,
+          })
+          .select('id')
+          .single();
+      _confirmPending(tempId, inserted['id'] as String?);
     } on sb.PostgrestException catch (e) {
+      _removePending(tempId);
       throw DmFailure(e.message);
+    } catch (_) {
+      _removePending(tempId);
+      rethrow;
     }
   }
 
@@ -415,9 +522,11 @@ class SupabaseDmRepository implements DmRepository {
     final safeName = fileName.replaceAll(RegExp(r'[^\w\s\-\.]'), '_');
     final storagePath = 'dm/$threadId/$senderId/${timestamp}_$safeName';
 
+    String? tempId;
     if (localEcho != null) {
+      tempId = _tempId();
       final echo = DmMessage(
-        id: _tempId(),
+        id: tempId,
         threadId: threadId,
         senderId: senderId,
         senderName: localEcho.displayName,
@@ -429,9 +538,9 @@ class SupabaseDmRepository implements DmRepository {
         attachmentPath: storagePath,
         attachmentExpiresAt: DateTime.now().add(const Duration(days: 5)),
         createdAt: DateTime.now(),
-        replyTo: replyTo?.toChatMessage().replyTo,
+        replyTo: replyTo?.toReply(),
       );
-      _pending.add(echo);
+      _pending.add(_PendingEcho(tempId, echo));
       _wake.add(null);
     }
 
@@ -444,25 +553,39 @@ class SupabaseDmRepository implements DmRepository {
             fileOptions: sb.FileOptions(contentType: mimeType),
           );
 
-      await _client.from('direct_messages').insert({
-        'thread_id': threadId,
-        'sender_id': senderId,
-        'kind': 'file',
-        'attachment_path': storagePath,
-        'attachment_name': fileName,
-        'attachment_size': fileBytes.length,
-        'attachment_mime': mimeType,
-        'attachment_expires_at': DateTime.now()
-            .add(const Duration(days: 5))
-            .toIso8601String(),
-        if (replyTo != null) 'reply_to_id': replyTo.id,
-      });
+      final inserted = await _client
+          .from('direct_messages')
+          .insert({
+            'thread_id': threadId,
+            'sender_id': senderId,
+            'kind': 'file',
+            'attachment_path': storagePath,
+            'attachment_name': fileName,
+            'attachment_size': fileBytes.length,
+            'attachment_mime': mimeType,
+            'attachment_expires_at': DateTime.now()
+                .add(const Duration(days: 5))
+                .toIso8601String(),
+            if (replyTo != null) 'reply_to_id': replyTo.id,
+          })
+          .select('id')
+          .single();
+      _confirmPending(tempId, inserted['id'] as String?);
     } on sb.StorageException catch (e) {
-      await _client.storage.from('chat-attachments').remove([storagePath]);
+      _removePending(tempId);
+      try {
+        await _client.storage.from('chat-attachments').remove([storagePath]);
+      } catch (_) {}
       throw DmFailure('Upload failed: ${e.message}');
     } on sb.PostgrestException catch (e) {
-      await _client.storage.from('chat-attachments').remove([storagePath]);
+      _removePending(tempId);
+      try {
+        await _client.storage.from('chat-attachments').remove([storagePath]);
+      } catch (_) {}
       throw DmFailure(e.message);
+    } catch (_) {
+      _removePending(tempId);
+      rethrow;
     }
   }
 
@@ -511,8 +634,6 @@ class SupabaseDmRepository implements DmRepository {
 
   @override
   Stream<List<DmThread>> watchThreads() {
-    // This would be implemented in a separate "all threads" repository
-    // For now, return empty stream
     return Stream.value([]);
   }
 
@@ -522,29 +643,21 @@ class SupabaseDmRepository implements DmRepository {
     required String peerId,
   }) async {
     try {
-      // Try to find existing thread
       final existing = await _client
           .from('direct_threads')
           .select()
-          .or('user_a.eq.$currentUserId,user_b.eq.$currentUserId')
-          .or('user_a.eq.$peerId,user_b.eq.$peerId')
+          .or(
+            'and(user_a.eq.$currentUserId,user_b.eq.$peerId),and(user_a.eq.$peerId,user_b.eq.$currentUserId)',
+          )
           .maybeSingle();
 
       if (existing != null) {
         return DmThread.fromJson(existing);
       }
 
-      // Create new thread
-      final userA = currentUserId.compareTo(peerId) < 0
-          ? currentUserId
-          : peerId;
-      final userB = currentUserId.compareTo(peerId) < 0
-          ? peerId
-          : currentUserId;
-
       final created = await _client
           .from('direct_threads')
-          .insert({'user_a': userA, 'user_b': userB})
+          .insert({'user_a': currentUserId, 'user_b': peerId})
           .select()
           .single();
 
@@ -557,4 +670,12 @@ class SupabaseDmRepository implements DmRepository {
   String _tempId() {
     return 'temp_${DateTime.now().microsecondsSinceEpoch}';
   }
+}
+
+class _PendingEcho {
+  _PendingEcho(this.tempId, this.message);
+
+  final String tempId;
+  final DmMessage message;
+  String? confirmedId;
 }

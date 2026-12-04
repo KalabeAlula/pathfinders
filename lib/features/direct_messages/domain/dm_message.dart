@@ -101,6 +101,24 @@ class DmMessage {
     return parts.isEmpty ? senderName : parts.first;
   }
 
+  /// The quote card a reply to this message shows.
+  ChatMessageReply toReply() => ChatMessageReply(
+    id: id,
+    senderId: senderId,
+    senderName: senderName,
+    text: switch (kind) {
+      ChatMessageKind.text => text,
+      ChatMessageKind.file => attachmentName ?? 'File',
+      _ => null,
+    },
+    mediaPreview: switch (kind) {
+      ChatMessageKind.locationShare =>
+        placeLabel == null ? 'Shared a location' : 'Shared $placeLabel',
+      ChatMessageKind.gif => 'GIF',
+      _ => null,
+    },
+  );
+
   /// Convert to ChatMessage for reusing chat UI components
   ChatMessage toChatMessage() {
     return ChatMessage(
@@ -140,13 +158,33 @@ class DmMessage {
 
     ChatMessageReply? replyTo;
     final replyToJson = json['reply_to'];
-    if (replyToJson != null && replyToJson is Map<String, dynamic>) {
+    if (replyToJson is ChatMessageReply) {
+      replyTo = replyToJson;
+    } else if (replyToJson is Map<String, dynamic>) {
+      final replyKind = replyToJson['kind'] as String?;
+      final replyPlace = replyToJson['place_label'] as String?;
+      final replySender = replyToJson['sender'];
+      final replySenderName =
+          replyToJson['sender_name'] as String? ??
+          (replySender is Map<String, dynamic>
+              ? replySender['display_name'] as String?
+              : null) ??
+          'Unknown';
       replyTo = ChatMessageReply(
         id: replyToJson['id'] as String,
         senderId: replyToJson['sender_id'] as String,
-        senderName: replyToJson['sender_name'] as String? ?? 'Unknown',
-        text: replyToJson['body'] as String?,
-        mediaPreview: replyToJson['place_label'] as String?,
+        senderName: replySenderName,
+        text: switch (replyKind) {
+          'text' || null => replyToJson['body'] as String?,
+          'file' => replyToJson['attachment_name'] as String? ?? 'File',
+          _ => null,
+        },
+        mediaPreview: switch (replyKind) {
+          'location_share' =>
+            replyPlace == null ? 'Shared a location' : 'Shared $replyPlace',
+          'gif' => 'GIF',
+          _ => replyPlace,
+        },
       );
     }
 

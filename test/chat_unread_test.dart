@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pathfinders/core/storage/storage_providers.dart';
@@ -85,6 +87,16 @@ class _FakeChatRepository implements ChatRepository {
 
   @override
   Future<void> deleteMessage(String messageId) async {}
+
+  @override
+  Future<void> sendFile({
+    required String senderId,
+    required Uint8List fileBytes,
+    required String fileName,
+    required String mimeType,
+    ChatMessage? replyTo,
+    ChatSender? localEcho,
+  }) async {}
 }
 
 void main() {

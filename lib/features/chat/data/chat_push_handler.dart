@@ -23,7 +23,7 @@ Future<void> chatPushHandler(RemoteMessage message) async {
   }
 
   final data = message.data;
-  final kind = data['kind'];
+  final kind = data['kind'] ?? data['type'];
 
   if (kind == 'dm') {
     await _handleDirectMessage(data);
@@ -34,7 +34,7 @@ Future<void> chatPushHandler(RemoteMessage message) async {
 
 Future<void> _handleDirectMessage(Map<String, dynamic> data) async {
   final threadId = data['thread_id'];
-  final peerId = data['peer_id'];
+  final peerId = data['peer_id'] ?? data['sender_id'];
   final senderName = data['sender_name'];
   final title = data['title'];
   final body = data['body'];

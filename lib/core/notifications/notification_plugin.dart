@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Color;
 
@@ -60,19 +61,25 @@ class NotificationPlugin {
   void listenToFcmTaps() {
     if (kIsWeb) return;
     FirebaseMessaging.onMessageOpenedApp.listen((message) {
-      final kind = message.data['kind'];
+      final kind = message.data['kind'] ?? message.data['type'];
       final String payload;
 
       if (kind == 'dm') {
         final threadId = message.data['thread_id'];
-        final peerId = message.data['peer_id'];
+        final peerId = message.data['peer_id'] ?? message.data['sender_id'];
         if (threadId is! String ||
             threadId.isEmpty ||
             peerId is! String ||
             peerId.isEmpty) {
           return;
         }
-        payload = '{"kind":"dm","thread_id":"$threadId","peer_id":"$peerId"}';
+        payload = jsonEncode({
+          'type': 'dm',
+          'kind': 'dm',
+          'thread_id': threadId,
+          'sender_id': peerId,
+          'peer_id': peerId,
+        });
         debugPrint(
           '[FCM] onMessageOpenedApp → DM thread=$threadId peer=$peerId',
         );
@@ -80,7 +87,7 @@ class NotificationPlugin {
         // Default to chat message
         final circleId = message.data['circle_id'];
         if (circleId is! String || circleId.isEmpty) return;
-        payload = '{"kind":"chat","circle_id":"$circleId"}';
+        payload = jsonEncode({'kind': 'chat', 'circle_id': circleId});
         debugPrint(
           '[FCM] onMessageOpenedApp → circle=$circleId payload=$payload',
         );
@@ -105,10 +112,12 @@ class NotificationPlugin {
       final initialMessage = await FirebaseMessaging.instance
           .getInitialMessage();
       if (initialMessage != null) {
-        final kind = initialMessage.data['kind'];
+        final kind = initialMessage.data['kind'] ?? initialMessage.data['type'];
         if (kind == 'dm') {
           final threadId = initialMessage.data['thread_id'];
-          final peerId = initialMessage.data['peer_id'];
+          final peerId =
+              initialMessage.data['peer_id'] ??
+              initialMessage.data['sender_id'];
           if (threadId is String &&
               threadId.isNotEmpty &&
               peerId is String &&
@@ -116,13 +125,19 @@ class NotificationPlugin {
             debugPrint(
               '[FCM] getInitialMessage → DM thread=$threadId peer=$peerId',
             );
-            return '{"kind":"dm","thread_id":"$threadId","peer_id":"$peerId"}';
+            return jsonEncode({
+              'type': 'dm',
+              'kind': 'dm',
+              'thread_id': threadId,
+              'sender_id': peerId,
+              'peer_id': peerId,
+            });
           }
         } else {
           final circleId = initialMessage.data['circle_id'];
           if (circleId is String && circleId.isNotEmpty) {
             debugPrint('[FCM] getInitialMessage → circle=$circleId');
-            return '{"kind":"chat","circle_id":"$circleId"}';
+            return jsonEncode({'kind': 'chat', 'circle_id': circleId});
           }
         }
       }

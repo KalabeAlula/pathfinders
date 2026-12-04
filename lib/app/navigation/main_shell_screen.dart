@@ -5,14 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/notifications/push_token_registration.dart';
+import '../../features/auth/application/auth_providers.dart';
 import '../../features/chat/application/chat_notification_providers.dart';
 import '../../features/chat/application/chat_providers.dart';
 import '../../features/chat/presentation/chat_tab.dart';
 import '../../features/circle/application/circle_providers.dart';
 import '../../features/circle/domain/circle_member.dart';
 import '../../features/circle/domain/circle_snapshot.dart';
+import '../../features/circle/domain/user_profile.dart';
 import '../../features/circle/presentation/circle_tab.dart';
 import '../../features/circle/presentation/widgets/member_detail_sheet.dart';
+import '../../features/direct_messages/application/dm_notification_providers.dart';
+import '../../features/direct_messages/application/dm_providers.dart';
+import '../../features/direct_messages/presentation/direct_chat_screen.dart';
 import '../../features/location/application/telemetry_providers.dart';
 import '../../features/location/domain/geo_point.dart';
 import '../../features/memories/application/memories_providers.dart';
@@ -117,6 +122,64 @@ class MainShellScreen extends ConsumerWidget {
           '[MainShellScreen] notification tap → forceRefresh for circle=$target',
         );
         ref.read(chatRepositoryProvider(target)).forceRefresh();
+      });
+    }
+
+    // A tapped DM notification asks to open DirectChatScreen with that peer.
+    // It is consumed once after the frame; if the peer is not in the active
+    // circle snapshot (e.g. cold start or another circle), we fetch their
+    // profile before pushing the screen.
+    final pendingDm = ref.watch(dmNotificationTargetProvider);
+    if (pendingDm != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!context.mounted) return;
+        final target = ref.read(dmNotificationTargetProvider);
+        if (target == null) return;
+        ref.read(dmNotificationTargetProvider.notifier).clear();
+
+        debugPrint(
+          '[MainShellScreen] DM notification tap → '
+          'thread=${target.threadId} peer=${target.peerId}',
+        );
+
+        var peerMember = activeSnapshot.memberById(target.peerId);
+        if (peerMember == null) {
+          try {
+            final row = await ref
+                .read(supabaseClientProvider)
+                .from('profiles')
+                .select('id, display_name, avatar_color, avatar_id, status_line')
+                .eq('id', target.peerId)
+                .maybeSingle();
+            if (row != null) {
+              peerMember = CircleMember(
+                profile: UserProfile(
+                  id: row['id'] as String,
+                  displayName: (row['display_name'] as String?) ?? 'Friend',
+                  avatarColor: (row['avatar_color'] as int?) ?? 0xFF6F9E62,
+                  avatarId: row['avatar_id'] as String?,
+                  statusLine: row['status_line'] as String?,
+                ),
+                status: null,
+              );
+            }
+          } catch (_) {
+            // Fall back to DirectChatScreen with null peerMember.
+          }
+        }
+
+        if (!context.mounted) return;
+        ref
+            .read(dmRepositoryProvider(target.threadId))
+            .forceRefresh(target.threadId);
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => DirectChatScreen(
+              peerId: target.peerId,
+              peerMember: peerMember,
+            ),
+          ),
+        );
       });
     }
 

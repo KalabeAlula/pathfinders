@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -51,6 +52,7 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
   final _focusNode = FocusNode();
   final _mentionDraft = ValueNotifier<ChatMentionDraft?>(null);
   final _scroll = ScrollController();
+  final _messageKeys = <String, GlobalKey>{};
 
   bool _sending = false;
   bool _sharing = false;
@@ -58,6 +60,8 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
   DmMessage? _replyTo;
   DmMessage? _editing;
   String? _threadId;
+  String? _highlightedId;
+  Timer? _highlightTimer;
 
   @override
   void initState() {
@@ -67,17 +71,30 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
 
   Future<void> _initThread() async {
     try {
+      developer.log(
+        'Initializing DM thread with peer ${widget.peerId}',
+        name: 'pathfinders.dm.screen',
+      );
       final thread = await ref.read(
         dmThreadForPeerProvider(widget.peerId).future,
       );
+      developer.log(
+        'DM thread loaded: ${thread.id}',
+        name: 'pathfinders.dm.screen',
+      );
       if (mounted) {
         setState(() => _threadId = thread.id);
-        // Mark as read after loading
         unawaited(_markRead());
       }
-    } catch (error) {
+    } catch (error, stack) {
+      developer.log(
+        'Failed to initialize DM thread',
+        name: 'pathfinders.dm.screen',
+        error: error,
+        stackTrace: stack,
+      );
       if (mounted) {
-        setState(() => _error = 'Failed to load conversation');
+        setState(() => _error = 'Failed to load conversation: $error');
       }
     }
   }
@@ -94,6 +111,7 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     _textController.dispose();
     _focusNode.dispose();
     _mentionDraft.dispose();
@@ -106,8 +124,6 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
     final peer = widget.peerMember;
     if (currentUserId == null || peer == null) return null;
 
-    // Find current user's profile from circle members
-    // For now, just use a default
     return const DmSender(displayName: 'You', avatarColor: 0xFF6F9E62);
   }
 
@@ -286,7 +302,7 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
     }
 
     final result = await FilePicker.pickFiles(type: FileType.any);
-    if (!mounted || result == null || result.isEmpty) return;
+    if (!mounted || result.isEmpty) return;
 
     final file = result.first;
     final bytes = await file.readAsBytes();
@@ -404,9 +420,8 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
     const reply = 'reply';
     const edit = 'edit';
     const delete = 'delete';
-    final mine =
-        message.senderId == currentUserId &&
-        message.kind == ChatMessageKind.text;
+    final isMine = message.senderId == currentUserId;
+    final canEdit = isMine && message.kind == ChatMessageKind.text;
 
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -429,7 +444,7 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
                   ),
                   onTap: () => Navigator.pop(context, reply),
                 ),
-                if (mine) ...[
+                if (canEdit)
                   ListTile(
                     leading: Icon(Icons.edit_rounded, color: scheme.primary),
                     title: const Text('Edit message'),
@@ -440,6 +455,7 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
                     ),
                     onTap: () => Navigator.pop(context, edit),
                   ),
+                if (isMine)
                   ListTile(
                     leading: Icon(
                       Icons.delete_outline_rounded,
@@ -451,7 +467,6 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
                     ),
                     onTap: () => Navigator.pop(context, delete),
                   ),
-                ],
               ],
             ),
           ),
@@ -467,6 +482,67 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
         _startEdit(message);
       case delete:
         await _confirmDelete(message);
+    }
+  }
+
+  GlobalKey _keyFor(String messageId) =>
+      _messageKeys.putIfAbsent(messageId, GlobalKey.new);
+
+  /// Brings an older message back into view and flashes it.
+  Future<void> _scrollToMessage(String messageId) async {
+    final threadId = _threadId;
+    if (threadId == null) return;
+    final items = ref.read(dmMessagesProvider(threadId)).value;
+    if (items == null) return;
+
+    final index = items.indexWhere((message) => message.id == messageId);
+    if (index < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('That message is no longer in the thread.'),
+        ),
+      );
+      return;
+    }
+
+    _highlightTimer?.cancel();
+    setState(() => _highlightedId = messageId);
+    _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _highlightedId = null);
+    });
+
+    final built = _messageKeys[messageId]?.currentContext;
+    if (built != null) {
+      await Scrollable.ensureVisible(
+        built,
+        alignment: 0.35,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+
+    if (!_scroll.hasClients) return;
+    final listIndex = items.length - 1 - index;
+    final estimate = (listIndex * 72.0).clamp(
+      0.0,
+      _scroll.position.maxScrollExtent,
+    );
+    await _scroll.animateTo(
+      estimate,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+    if (!mounted) return;
+
+    final revealed = _messageKeys[messageId]?.currentContext;
+    if (revealed != null && revealed.mounted) {
+      await Scrollable.ensureVisible(
+        revealed,
+        alignment: 0.35,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
@@ -558,19 +634,31 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
                       itemBuilder: (context, index) {
                         final message = items[items.length - 1 - index];
                         final isMine = message.senderId == currentUserId;
+                        final highlighted = message.id == _highlightedId;
                         return RepaintBoundary(
                           child: GestureDetector(
+                            key: _keyFor(message.id),
                             onLongPress: () => _showMessageActions(message),
                             child: SwipeToReply(
                               onReply: () => _startReply(message),
-                              child: _DmMessageRow(
-                                message: message,
-                                isMine: isMine,
-                                onShowQuote: message.replyTo == null
-                                    ? null
-                                    : () {
-                                        // TODO: Scroll to quoted message
-                                      },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 260),
+                                curve: Curves.easeOut,
+                                decoration: BoxDecoration(
+                                  color: highlighted
+                                      ? scheme.primary.withValues(alpha: 0.12)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: _DmMessageRow(
+                                  message: message,
+                                  isMine: isMine,
+                                  onShowQuote: message.replyTo == null
+                                      ? null
+                                      : () => _scrollToMessage(
+                                          message.replyTo!.id,
+                                        ),
+                                ),
                               ),
                             ),
                           ),
