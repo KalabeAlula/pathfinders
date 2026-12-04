@@ -133,6 +133,37 @@ class SupabaseAuthRepository implements AuthRepository {
     }
   }
 
+  @override
+  Future<void> deleteAccount() async {
+    try {
+      final response = await _client.functions.invoke('delete-account');
+      if (response.status < 200 || response.status >= 300) {
+        final data = response.data;
+        final message = data is Map && data['error'] is String
+            ? data['error'] as String
+            : 'Could not delete your account right now.';
+        throw AuthFailure(message);
+      }
+      try {
+        await _client.auth.signOut();
+      } catch (_) {
+        // Session may already be invalidated after user deletion.
+      }
+    } on AuthFailure {
+      rethrow;
+    } on sb.FunctionException catch (error) {
+      final details = error.details;
+      final message = details is Map && details['error'] is String
+          ? details['error'] as String
+          : 'Could not delete your account right now.';
+      throw AuthFailure(message);
+    } on sb.AuthException catch (error) {
+      throw _mapFailure(error);
+    } catch (error) {
+      throw AuthFailure('Could not delete your account: $error');
+    }
+  }
+
   static AuthSession? _toSession(sb.Session? session) {
     if (session == null) return null;
     return AuthSession(

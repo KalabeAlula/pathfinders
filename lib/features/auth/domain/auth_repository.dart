@@ -47,4 +47,8 @@ abstract interface class AuthRepository {
   Future<void> updatePassword({required String newPassword});
 
   Future<void> signOut();
+
+  /// Permanently deletes the signed-in user's account and personal data,
+  /// then signs out.
+  Future<void> deleteAccount();
 }

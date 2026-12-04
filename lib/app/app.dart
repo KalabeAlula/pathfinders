@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/application/app_visibility.dart';
 import '../features/auth/presentation/session_gate.dart';
+import '../features/profile/presentation/delete_account_screen.dart';
 import 'navigation/notification_taps.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_providers.dart';
@@ -71,6 +72,9 @@ class _PathfindersAppState extends ConsumerState<PathfindersApp>
             child: child!,
           ),
         );
+      },
+      routes: {
+        '/delete-account': (_) => const DeleteAccountScreen(),
       },
       home: const SessionGate(),
     );

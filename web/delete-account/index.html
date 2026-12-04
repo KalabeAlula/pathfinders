@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Delete Account — Pathfinders</title>
+  <meta name="theme-color" content="#B86B4F" />
+  <style>
+    :root {
+      --bg: #F6F0E7;
+      --card: #FFFFFF;
+      --text: #2A211B;
+      --muted: #6E5F55;
+      --primary: #B86B4F;
+      --danger: #B3261E;
+      --danger-bg: #FCEEEE;
+      --border: #E3D8CA;
+      --success: #1E6F43;
+      --success-bg: #EAF6EE;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: 0 10px 30px rgba(42, 33, 27, 0.06);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      font-weight: 700;
+    }
+    p {
+      margin: 0 0 16px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    ul {
+      margin: 0 0 20px;
+      padding-left: 18px;
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    input {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 14px;
+      margin-bottom: 14px;
+      background: #FFFDF9;
+    }
+    button {
+      width: 100%;
+      padding: 12px 16px;
+      border: 0;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+    .btn-danger {
+      background: var(--danger);
+      color: #fff;
+    }
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+    .alert {
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      line-height: 1.45;
+      margin-bottom: 16px;
+      display: none;
+    }
+    .alert.error {
+      display: block;
+      background: var(--danger-bg);
+      color: var(--danger);
+    }
+    .alert.success {
+      display: block;
+      background: var(--success-bg);
+      color: var(--success);
+    }
+    .signed-in-box {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--bg);
+      font-size: 13.5px;
+      margin-bottom: 16px;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Delete Pathfinders Account</h1>
+    <p>
+      Request permanent deletion of your Pathfinders account and associated data.
+      Once confirmed, this action cannot be undone.
+    </p>
+    <ul>
+      <li>Your profile, display name, and auth credentials</li>
+      <li>Direct messages, threads, and push notification tokens</li>
+      <li>Memories, uploaded photos, and chat attachments</li>
+      <li>Circle memberships and live status history</li>
+    </ul>
+
+    <div id="alert" class="alert" role="alert"></div>
+
+    <div id="signin-section">
+      <form id="signin-form">
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="email" required placeholder="you@example.com" />
+
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required placeholder="Your password" />
+
+        <button id="signin-btn" class="btn-primary" type="submit">
+          Sign in to continue
+        </button>
+      </form>
+    </div>
+
+    <div id="delete-section" style="display: none;">
+      <div class="signed-in-box">
+        Signed in as <strong id="user-email"></strong>
+      </div>
+      <button id="delete-btn" class="btn-danger" type="button">
+        Permanently delete my account
+      </button>
+      <button id="switch-btn" class="btn-ghost" type="button">
+        Use a different account
+      </button>
+    </div>
+  </main>
+
+  <script>
+    const SUPABASE_URL = "https://ijqweyrwyfmtkfsscarg.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_IkZDpZzyFCZsmo4BxEq3CA_st2bhO2j";
+    const STORAGE_KEY = "sb-ijqweyrwyfmtkfsscarg-auth-token";
+
+    const alertEl = document.getElementById("alert");
+    const signinSection = document.getElementById("signin-section");
+    const deleteSection = document.getElementById("delete-section");
+    const userEmailEl = document.getElementById("user-email");
+    const signinForm = document.getElementById("signin-form");
+    const signinBtn = document.getElementById("signin-btn");
+    const deleteBtn = document.getElementById("delete-btn");
+    const switchBtn = document.getElementById("switch-btn");
+
+    let activeSession = null;
+
+    function showAlert(message, type) {
+      alertEl.textContent = message;
+      alertEl.className = "alert " + type;
+    }
+
+    function clearAlert() {
+      alertEl.textContent = "";
+      alertEl.className = "alert";
+    }
+
+    function loadStoredSession() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.access_token && parsed.user) {
+          return parsed;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    function renderSession(session) {
+      activeSession = session;
+      if (session) {
+        signinSection.style.display = "none";
+        deleteSection.style.display = "block";
+        userEmailEl.textContent = session.user?.email || "your account";
+      } else {
+        signinSection.style.display = "block";
+        deleteSection.style.display = "none";
+      }
+    }
+
+    signinForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAlert();
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+
+      signinBtn.disabled = true;
+      signinBtn.textContent = "Signing in...";
+      try {
+        const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_KEY,
+          },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.access_token) {
+          throw new Error(data.error_description || data.msg || "Invalid email or password.");
+        }
+        renderSession(data);
+      } catch (err) {
+        showAlert(err.message || "Could not sign in.", "error");
+      } finally {
+        signinBtn.disabled = false;
+        signinBtn.textContent = "Sign in to continue";
+      }
+    });
+
+    switchBtn.addEventListener("click", () => {
+      clearAlert();
+      renderSession(null);
+    });
+
+    deleteBtn.addEventListener("click", async () => {
+      if (!activeSession) return;
+      if (!window.confirm("Are you sure you want to permanently delete your Pathfinders account? This cannot be undone.")) {
+        return;
+      }
+
+      clearAlert();
+      deleteBtn.disabled = true;
+      deleteBtn.textContent = "Deleting account...";
+      try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/delete-account`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${activeSession.access_token}`,
+          },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || "Could not delete account.");
+        }
+        try {
+          localStorage.clear();
+        } catch (_) {}
+        renderSession(null);
+        deleteSection.style.display = "none";
+        signinSection.style.display = "none";
+        showAlert("Your Pathfinders account and personal data have been permanently deleted.", "success");
+      } catch (err) {
+        showAlert(err.message || "Could not delete account.", "error");
+      } finally {
+        deleteBtn.disabled = false;
+        deleteBtn.textContent = "Permanently delete my account";
+      }
+    });
+
+    renderSession(loadStoredSession());
+  </script>
+</body>
+</html>

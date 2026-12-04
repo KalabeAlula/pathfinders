@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../app/navigation/glass_dock.dart';
 import '../../../app/theme/app_palettes.dart';
@@ -9,6 +10,7 @@ import '../../../app/theme/app_tokens.dart';
 import '../../../app/theme/theme_providers.dart';
 import '../../../app/widgets/bento_card.dart';
 import '../../../app/widgets/content_frame.dart';
+import '../../../core/notifications/push_token_registration.dart';
 import '../../auth/application/auth_providers.dart';
 import '../application/profile_providers.dart';
 import '../domain/animal_avatar.dart';
@@ -35,6 +37,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
   bool _savingName = false;
   bool _savingAvatar = false;
   bool _avatarSaved = false;
+  bool _deletingAccount = false;
   bool _hydrated = false;
 
   @override
@@ -131,6 +134,64 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     );
     if (confirmed != true) return;
     await ref.read(authRepositoryProvider).signOut();
+  }
+
+  Future<void> _deleteAccount() async {
+    if (_deletingAccount) return;
+    final scheme = Theme.of(context).colorScheme;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete your account?'),
+        content: const Text(
+          'This permanently deletes your profile, direct messages, memories, '
+          'circle memberships, and personal data. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep account'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete account'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deletingAccount = true);
+    try {
+      // Best-effort push token + local cache cleanup before deleting user.
+      try {
+        await ref
+            .read(supabaseClientProvider)
+            .from('device_push_tokens')
+            .delete()
+            .eq('user_id', widget.currentUserId);
+      } catch (_) {}
+      ref.invalidate(pushTokenRegistrationProvider(widget.currentUserId));
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.clear();
+      } catch (_) {}
+
+      await ref.read(authRepositoryProvider).deleteAccount();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _deletingAccount = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString()),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   @override
@@ -533,9 +594,70 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
                         ),
                         TextButton(
                           key: const ValueKey('profile-sign-out'),
-                          onPressed: _signOut,
+                          onPressed: _deletingAccount ? null : _signOut,
                           child: const Text('Sign out'),
                         ),
+                      ],
+                    ),
+                  ),
+                  Divider(
+                    height: 1,
+                    color: scheme.outlineVariant.withValues(alpha: 0.6),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppSpacing.sm,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.delete_forever_rounded,
+                          size: 18,
+                          color: scheme.error,
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Delete account',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: scheme.error,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                'Permanently remove your profile, DMs, and data',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_deletingAccount)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: scheme.error,
+                              ),
+                            ),
+                          )
+                        else
+                          TextButton(
+                            key: const ValueKey('profile-delete-account'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: scheme.error,
+                            ),
+                            onPressed: _deleteAccount,
+                            child: const Text('Delete'),
+                          ),
                       ],
                     ),
                   ),
