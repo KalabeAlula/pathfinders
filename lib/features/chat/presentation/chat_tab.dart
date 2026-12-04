@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mime/mime.dart';
@@ -12,6 +13,7 @@ import '../../../app/theme/app_tokens.dart';
 import '../../../app/widgets/content_frame.dart';
 import '../../../app/widgets/member_avatar.dart';
 import '../../../core/application/app_visibility.dart';
+import '../../../core/utils/image_compressor.dart';
 import '../../../core/utils/time_format.dart';
 import '../../circle/domain/circle_member.dart';
 import '../../circle/domain/user_profile.dart';
@@ -417,23 +419,28 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
       return;
     }
 
-    // Determine MIME type
-    final mimeType =
-        lookupMimeType(name, headerBytes: bytes) ?? 'application/octet-stream';
-
+    // Show sending state while compressing & uploading
     setState(() {
       _sending = true;
       _error = null;
     });
 
     try {
+      final rawMime =
+          lookupMimeType(name, headerBytes: bytes) ?? 'application/octet-stream';
+      final prepared = await compressImageIfNeeded(
+        bytes: bytes,
+        fileName: name,
+        mimeType: rawMime,
+      );
+
       await ref
           .read(chatRepositoryProvider(widget.circleId))
           .sendFile(
             senderId: widget.currentUserId,
-            fileBytes: bytes,
-            fileName: name,
-            mimeType: mimeType,
+            fileBytes: prepared.bytes,
+            fileName: prepared.fileName,
+            mimeType: prepared.mimeType,
             replyTo: _replyTo,
             localEcho: _localEcho,
           );
@@ -742,6 +749,9 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                       : ListView.builder(
                           controller: _scroll,
                           reverse: true,
+                          scrollCacheExtent: const ScrollCacheExtent.pixels(
+                            1000,
+                          ),
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                           itemCount: items.length,
                           itemBuilder: (context, index) {

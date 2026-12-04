@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../app/widgets/cached_network_media.dart';
 import '../../../../core/utils/time_format.dart';
 import '../../domain/chat_message.dart';
 
@@ -69,29 +70,27 @@ class GifBubble extends StatelessWidget {
               )
             else
               ConstrainedBox(
-                constraints: BoxConstraints(
+                constraints: const BoxConstraints(
                   maxWidth: _maxWidth,
                   maxHeight: _maxHeight,
                 ),
-                child: Image.network(
-                  url,
+                child: CachedNetworkMedia(
+                  url: url,
+                  cacheKey: url,
                   width: hasQuote ? double.infinity : null,
                   fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                  loadingBuilder: (context, child, progress) => progress == null
-                      ? child
-                      : Container(
-                          width: hasQuote ? double.infinity : _maxWidth,
-                          height: 150,
-                          color: scheme.surfaceContainerHighest,
-                          alignment: Alignment.center,
-                          child: const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        ),
-                  errorBuilder: (_, _, _) => _GifUnavailable(
+                  placeholder: Container(
+                    width: hasQuote ? double.infinity : _maxWidth,
+                    height: 150,
+                    color: scheme.surfaceContainerHighest,
+                    alignment: Alignment.center,
+                    child: const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                  errorWidget: _GifUnavailable(
                     color: scheme.surfaceContainerHighest,
                     iconColor: scheme.onSurfaceVariant,
                     fillWidth: hasQuote,

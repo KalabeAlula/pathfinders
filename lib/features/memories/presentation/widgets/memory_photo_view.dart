@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../app/widgets/cached_network_media.dart';
 import '../../application/memory_photo_providers.dart';
 
 /// Photo from the private bucket, backed by a short-lived signed URL.
@@ -48,44 +49,23 @@ class MemoryPhotoView extends ConsumerWidget {
       child: SizedBox(
         width: width,
         height: height,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final boxWidth = constraints.maxWidth.isFinite
-                ? constraints.maxWidth
-                : (width ?? 400);
-            final boxHeight = constraints.maxHeight.isFinite
-                ? constraints.maxHeight
-                : (height ?? boxWidth);
-            final pixelRatio = MediaQuery.devicePixelRatioOf(context);
-            final cacheWidth = (boxWidth * pixelRatio).round();
-            final cacheHeight = (boxHeight * pixelRatio).round();
-            return url.when(
-              data: (value) {
-                final image = Image(
-                  // The fit policy caps both decoded dimensions while keeping
-                  // the photo's aspect ratio; the default exact policy would
-                  // stretch a photo that does not match the tile.
-                  image: ResizeImage(
-                    NetworkImage(value),
-                    width: cacheWidth,
-                    height: cacheHeight,
-                    policy: ResizeImagePolicy.fit,
-                  ),
-                  width: width,
-                  height: height,
-                  fit: fit,
-                  loadingBuilder: (context, child, progress) =>
-                      progress == null ? child : placeholder,
-                  errorBuilder: (context, error, stack) => placeholder,
-                );
-                return heroTag == null
-                    ? image
-                    : Hero(tag: heroTag!, child: image);
-              },
-              loading: () => placeholder,
-              error: (error, stack) => placeholder,
+        child: url.when(
+          data: (value) {
+            final isGif = path.toLowerCase().endsWith('.gif');
+            final image = CachedNetworkMedia(
+              url: value,
+              cacheKey: path,
+              width: width,
+              height: height,
+              fit: fit,
+              memCacheWidth: isGif ? null : 720,
+              placeholder: placeholder,
+              errorWidget: placeholder,
             );
+            return heroTag == null ? image : Hero(tag: heroTag!, child: image);
           },
+          loading: () => placeholder,
+          error: (error, stack) => placeholder,
         ),
       ),
     );

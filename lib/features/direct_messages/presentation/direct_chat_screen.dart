@@ -3,11 +3,13 @@ import 'dart:developer' as developer;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mime/mime.dart';
 
 import '../../../app/widgets/member_avatar.dart';
 import '../../../core/application/clock_provider.dart';
+import '../../../core/utils/image_compressor.dart';
 import '../../auth/application/auth_providers.dart';
 import '../../chat/domain/chat_mentions.dart';
 import '../../chat/domain/chat_message.dart';
@@ -313,23 +315,28 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
       return;
     }
 
-    final mimeType =
-        lookupMimeType(name, headerBytes: bytes) ?? 'application/octet-stream';
-
     setState(() {
       _sending = true;
       _error = null;
     });
 
     try {
+      final rawMime =
+          lookupMimeType(name, headerBytes: bytes) ?? 'application/octet-stream';
+      final prepared = await compressImageIfNeeded(
+        bytes: bytes,
+        fileName: name,
+        mimeType: rawMime,
+      );
+
       await ref
           .read(dmRepositoryProvider(threadId))
           .sendFile(
             threadId: threadId,
             senderId: currentUserId,
-            fileBytes: bytes,
-            fileName: name,
-            mimeType: mimeType,
+            fileBytes: prepared.bytes,
+            fileName: prepared.fileName,
+            mimeType: prepared.mimeType,
             replyTo: _replyTo,
             localEcho: _localEcho,
           );
@@ -629,6 +636,7 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
                   : ListView.builder(
                       controller: _scroll,
                       reverse: true,
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                       itemCount: items.length,
                       itemBuilder: (context, index) {

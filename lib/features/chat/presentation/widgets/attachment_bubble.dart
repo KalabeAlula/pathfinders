@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../app/widgets/cached_network_media.dart';
 import '../../../../app/widgets/photo_viewer_screen.dart';
 import '../../../../core/utils/file_downloader.dart';
 import '../../../../core/utils/time_format.dart';
-import '../../../auth/application/auth_providers.dart';
 import '../../domain/chat_message.dart';
 import '../../data/attachment_service.dart';
 
@@ -159,8 +159,7 @@ class _AttachmentBubbleState extends ConsumerState<AttachmentBubble> {
     setState(() => _downloading = true);
 
     try {
-      final client = ref.read(supabaseClientProvider);
-      final service = AttachmentService(client);
+      final service = ref.read(attachmentServiceProvider);
       final fileName = message.attachmentName ?? 'file';
 
       final outcome = await service.downloadAndOpenFile(
@@ -229,6 +228,9 @@ class _ImageAttachmentBubble extends ConsumerWidget {
     final hasQuote = quote != null;
     final daysLeft = message.daysUntilExpiration;
     final heroTag = 'attachment-${message.id}';
+    final isGif =
+        message.attachmentMime == 'image/gif' ||
+        path.toLowerCase().endsWith('.gif');
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -271,29 +273,26 @@ class _ImageAttachmentBubble extends ConsumerWidget {
                       children: [
                         Hero(
                           tag: heroTag,
-                          child: Image.network(
-                            url,
+                          child: CachedNetworkMedia(
+                            url: url,
+                            cacheKey: path,
                             width: hasQuote ? double.infinity : null,
                             fit: BoxFit.cover,
-                            loadingBuilder: (context, child, progress) =>
-                                progress == null
-                                    ? child
-                                    : Container(
-                                        width: hasQuote
-                                            ? double.infinity
-                                            : 220,
-                                        height: 180,
-                                        color: scheme.surfaceContainerHighest,
-                                        alignment: Alignment.center,
-                                        child: const SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        ),
-                                      ),
-                            errorBuilder: (_, _, _) => _ImageLoadError(
+                            memCacheWidth: isGif ? null : 720,
+                            placeholder: Container(
+                              width: hasQuote ? double.infinity : 220,
+                              height: 180,
+                              color: scheme.surfaceContainerHighest,
+                              alignment: Alignment.center,
+                              child: const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            ),
+                            errorWidget: _ImageLoadError(
                               color: scheme.surfaceContainerHighest,
                               iconColor: scheme.onSurfaceVariant,
                             ),
@@ -384,7 +383,7 @@ class _ImageAttachmentBubble extends ConsumerWidget {
           : (message.attachmentName ?? 'Photo'),
       subtitle: subtitle,
       onSave: () {
-        final service = AttachmentService(ref.read(supabaseClientProvider));
+        final service = ref.read(attachmentServiceProvider);
         return service.saveImageFile(
           path: message.attachmentPath!,
           fileName: message.attachmentName ?? 'photo.jpg',

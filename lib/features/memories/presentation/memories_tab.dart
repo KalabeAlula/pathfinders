@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/navigation/glass_dock.dart';
@@ -215,6 +216,7 @@ class _Gallery extends StatelessWidget {
         final columns = constraints.maxWidth >= 700 ? 3 : 2;
 
         return CustomScrollView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
           slivers: [
             SliverToBoxAdapter(
               child: Padding(

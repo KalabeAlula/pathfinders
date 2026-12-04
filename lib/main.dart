@@ -28,11 +28,11 @@ void main() {
   if (!kIsWeb) {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
-  // Thumbnails decode at display size, so a lean cache is enough and keeps
-  // low-end devices away from the 100 MB default budget.
+  // Thumbnails decode at display size (memCacheWidth: 720), so 96 MB keeps
+  // recent chat and memory thumbnails resident without blowing the budget.
   PaintingBinding.instance.imageCache
-    ..maximumSize = 200
-    ..maximumSizeBytes = 64 * 1024 * 1024;
+    ..maximumSize = 250
+    ..maximumSizeBytes = 96 * 1024 * 1024;
   runApp(const BootGate());
 }
 

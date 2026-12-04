@@ -9,12 +9,18 @@ import '../../../core/utils/file_downloader.dart';
 import '../../auth/application/auth_providers.dart';
 import '../domain/chat_failure.dart';
 
+/// Shared [AttachmentService] holding the 45-minute signed-URL cache.
+final attachmentServiceProvider = Provider<AttachmentService>((ref) {
+  return AttachmentService(ref.watch(supabaseClientProvider));
+});
+
 /// Cached signed URL for a chat attachment in `chat-attachments`.
-final attachmentSignedUrlProvider = FutureProvider.autoDispose
-    .family<String, String>((ref, path) {
-      final client = ref.watch(supabaseClientProvider);
-      return client.storage.from('chat-attachments').createSignedUrl(path, 3600);
-    });
+final attachmentSignedUrlProvider = FutureProvider.family<String, String>((
+  ref,
+  path,
+) {
+  return ref.watch(attachmentServiceProvider).getSignedUrl(path);
+});
 
 /// Handles file uploads and downloads for chat attachments.
 ///
@@ -27,6 +33,43 @@ class AttachmentService {
 
   static const _maxFileSize = 15 * 1024 * 1024; // 15 MB
   static const _bucketId = 'chat-attachments';
+  static const _signedUrlLifetimeSeconds = 3600;
+  static const _signedUrlReuseFor = Duration(minutes: 45);
+
+  final _signedUrlCache = <String, _SignedAttachment>{};
+  final _pendingUrls = <String, Future<String>>{};
+
+  /// Returns a cached signed URL for [path] (valid for ~45 minutes in memory)
+  /// and deduplicates concurrent signing requests for the same path.
+  Future<String> getSignedUrl(String path) {
+    final now = DateTime.now();
+    final cached = _signedUrlCache[path];
+    if (cached != null && cached.expiresAt.isAfter(now)) {
+      return Future.value(cached.url);
+    }
+
+    final pending = _pendingUrls[path];
+    if (pending != null) return pending;
+
+    final request = _mintSignedUrl(path);
+    _pendingUrls[path] = request;
+    return request.whenComplete(() {
+      if (identical(_pendingUrls[path], request)) {
+        _pendingUrls.remove(path);
+      }
+    });
+  }
+
+  Future<String> _mintSignedUrl(String path) async {
+    final url = await _client.storage
+        .from(_bucketId)
+        .createSignedUrl(path, _signedUrlLifetimeSeconds);
+    _signedUrlCache[path] = _SignedAttachment(
+      url: url,
+      expiresAt: DateTime.now().add(_signedUrlReuseFor),
+    );
+    return url;
+  }
 
   /// Uploads a file to storage and returns the storage path.
   ///
@@ -212,4 +255,11 @@ class AttachmentService {
       },
     );
   }
+}
+
+class _SignedAttachment {
+  const _SignedAttachment({required this.url, required this.expiresAt});
+
+  final String url;
+  final DateTime expiresAt;
 }
