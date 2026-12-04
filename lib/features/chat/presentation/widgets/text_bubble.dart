@@ -48,6 +48,7 @@ class TextBubble extends StatelessWidget {
     );
 
     return Container(
+      constraints: const BoxConstraints(maxWidth: 440),
       padding: const EdgeInsets.fromLTRB(12, 9, 12, 7),
       decoration: BoxDecoration(
         color: bubbleColor,

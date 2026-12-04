@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/utils/file_downloader.dart';
+import '../../../auth/application/auth_providers.dart';
+import '../../application/memories_providers.dart';
 import '../../application/memory_photo_providers.dart';
 
 /// Opens the photo full-screen on a black backdrop, with pinch-to-zoom.
@@ -17,15 +20,63 @@ Future<void> showMemoryPhotoViewer(
   );
 }
 
-class _MemoryPhotoViewer extends ConsumerWidget {
+class _MemoryPhotoViewer extends ConsumerStatefulWidget {
   const _MemoryPhotoViewer({required this.path, this.label});
 
   final String path;
   final String? label;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final url = ref.watch(memoryPhotoUrlProvider(path));
+  ConsumerState<_MemoryPhotoViewer> createState() => _MemoryPhotoViewerState();
+}
+
+class _MemoryPhotoViewerState extends ConsumerState<_MemoryPhotoViewer> {
+  bool _downloading = false;
+
+  Future<void> _downloadPhoto() async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+
+    try {
+      final client = ref.read(supabaseClientProvider);
+      final rawName = widget.path.split('/').last;
+      final fileName = rawName.isNotEmpty ? rawName : 'memory.jpg';
+
+      final outcome = await FileDownloader.downloadAndOpen(
+        fileName: fileName,
+        fetchBytes: () => client.storage.from('memories').download(widget.path),
+        fallbackUrl: () =>
+            ref.read(memoryPhotoUrlsProvider).signedUrl(widget.path),
+      );
+
+      if (!mounted) return;
+      switch (outcome) {
+        case FileDownloadOutcome.downloaded:
+          _showSnack('Downloaded photo');
+        case FileDownloadOutcome.openedInBrowser:
+          _showSnack('Opened photo in a new tab');
+        case FileDownloadOutcome.opened:
+          break;
+      }
+    } catch (error) {
+      _showSnack('Could not download photo: $error');
+    } finally {
+      if (mounted) {
+        setState(() => _downloading = false);
+      }
+    }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = ref.watch(memoryPhotoUrlProvider(widget.path));
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -69,7 +120,8 @@ class _MemoryPhotoViewer extends ConsumerWidget {
               ),
               error: (error, stack) => Center(
                 child: _ViewerError(
-                  onRetry: () => ref.invalidate(memoryPhotoUrlProvider(path)),
+                  onRetry: () =>
+                      ref.invalidate(memoryPhotoUrlProvider(widget.path)),
                 ),
               ),
             ),
@@ -91,7 +143,33 @@ class _MemoryPhotoViewer extends ConsumerWidget {
               ),
             ),
           ),
-          if (label != null)
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: IconButton(
+                  tooltip: 'Download photo',
+                  onPressed: _downloading ? null : _downloadPhoto,
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black.withValues(alpha: 0.45),
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: _downloading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.download_rounded),
+                ),
+              ),
+            ),
+          ),
+          if (widget.label != null)
             SafeArea(
               child: Align(
                 alignment: Alignment.bottomCenter,
@@ -106,7 +184,7 @@ class _MemoryPhotoViewer extends ConsumerWidget {
                     ),
                   ),
                   child: Text(
-                    label!,
+                    widget.label!,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: Colors.white,

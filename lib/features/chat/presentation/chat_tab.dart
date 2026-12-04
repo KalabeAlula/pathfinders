@@ -1276,10 +1276,11 @@ class _QuotedMessage extends StatelessWidget {
           onTap: onTap,
           child: IntrinsicHeight(
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(width: 3, color: accent),
-                Expanded(
+                Flexible(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
                     child: Column(

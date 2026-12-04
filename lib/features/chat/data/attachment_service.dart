@@ -1,13 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:mime/mime.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:open_filex/open_filex.dart';
 
+import '../../../core/utils/file_downloader.dart';
 import '../domain/chat_failure.dart';
 
 /// Handles file uploads and downloads for chat attachments.
@@ -85,14 +82,19 @@ class AttachmentService {
     }
   }
 
-  /// Downloads a file from storage to temp directory and opens it.
+  /// Downloads a file from storage and opens or saves it for the platform.
+  ///
+  /// On mobile/desktop, caches the file in the temp directory and opens it
+  /// with the native viewer. On Web, triggers a browser Blob download (with a
+  /// new-tab fallback if a fetch/CORS error occurs).
   ///
   /// Throws [ChatFailure] if the file is expired or download fails.
-  Future<void> downloadAndOpenFile({
+  Future<FileDownloadOutcome> downloadAndOpenFile({
     required String path,
     required String fileName,
     required DateTime? expiresAt,
     required bool expired,
+    String? mimeType,
   }) async {
     // Check if file is expired
     if (expired || (expiresAt != null && expiresAt.isBefore(DateTime.now()))) {
@@ -102,40 +104,19 @@ class AttachmentService {
     }
 
     try {
-      // Get temp directory
-      final tempDir = await getTemporaryDirectory();
-      final localPath = '${tempDir.path}/$fileName';
-      final localFile = File(localPath);
-
-      // Check if already downloaded
-      if (!await localFile.exists()) {
-        // Create signed URL (5 minute expiry)
-        final signedUrl = await _client.storage
-            .from(_bucketId)
-            .createSignedUrl(
-              path,
-              300, // 5 minutes
-            );
-
-        // Download file
-        final response = await http.get(Uri.parse(signedUrl));
-        if (response.statusCode != 200) {
-          throw ChatFailure(
-            'Could not download file: HTTP ${response.statusCode}',
-          );
-        }
-
-        // Save to temp directory
-        await localFile.writeAsBytes(response.bodyBytes);
-      }
-
-      // Open with native viewer
-      final result = await OpenFilex.open(localPath);
-      if (result.type != ResultType.done) {
-        throw ChatFailure('Could not open file: ${result.message}');
-      }
+      return await FileDownloader.downloadAndOpen(
+        fileName: fileName,
+        mimeType: mimeType,
+        fetchBytes: () => _client.storage.from(_bucketId).download(path),
+        fallbackUrl: () => _client.storage.from(_bucketId).createSignedUrl(
+          path,
+          300, // 5 minutes
+        ),
+      );
     } on StorageException catch (e) {
       throw ChatFailure('Could not download file: ${e.message}');
+    } on FileDownloadException catch (e) {
+      throw ChatFailure(e.message);
     } catch (e) {
       if (e is ChatFailure) rethrow;
       throw ChatFailure('Could not download file: $e');

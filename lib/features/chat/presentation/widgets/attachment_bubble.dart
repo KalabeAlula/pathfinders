@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/utils/file_downloader.dart';
 import '../../../auth/application/auth_providers.dart';
 import '../../domain/chat_message.dart';
 import '../../data/attachment_service.dart';
@@ -135,7 +136,7 @@ class _AttachmentBubbleState extends ConsumerState<AttachmentBubble> {
   Future<void> _downloadAndOpen() async {
     final message = widget.message;
     if (!message.attachmentIsAvailable) {
-      _showError('This file has expired');
+      _showMessage('This file has expired');
       return;
     }
 
@@ -144,15 +145,27 @@ class _AttachmentBubbleState extends ConsumerState<AttachmentBubble> {
     try {
       final client = ref.read(supabaseClientProvider);
       final service = AttachmentService(client);
+      final fileName = message.attachmentName ?? 'file';
 
-      await service.downloadAndOpenFile(
+      final outcome = await service.downloadAndOpenFile(
         path: message.attachmentPath!,
-        fileName: message.attachmentName!,
+        fileName: fileName,
         expiresAt: message.attachmentExpiresAt,
         expired: message.attachmentExpired,
+        mimeType: message.attachmentMime,
       );
+
+      if (!mounted) return;
+      switch (outcome) {
+        case FileDownloadOutcome.downloaded:
+          _showMessage('Downloaded $fileName');
+        case FileDownloadOutcome.openedInBrowser:
+          _showMessage('Opened $fileName in a new tab');
+        case FileDownloadOutcome.opened:
+          break;
+      }
     } catch (error) {
-      _showError(error.toString());
+      _showMessage(error.toString());
     } finally {
       if (mounted) {
         setState(() => _downloading = false);
@@ -160,7 +173,7 @@ class _AttachmentBubbleState extends ConsumerState<AttachmentBubble> {
     }
   }
 
-  void _showError(String message) {
+  void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
