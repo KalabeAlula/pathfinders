@@ -20,9 +20,16 @@ abstract interface class ChatRepository {
   Stream<List<ChatMessage>> watchMessages();
 
   /// Forces an immediate re-fetch of the thread, bypassing the realtime
-  /// debounce. Call this after the app returns to the foreground so any
-  /// messages missed while the WebSocket was suspended are loaded.
-  void forceRefresh();
+  /// debounce. When [full] is true (e.g. cold start or app resume), fetches
+  /// the latest window cleanly so missed edits, deletes, and poll votes are
+  /// reconciled; when false (e.g. tab switch), runs an incremental delta fetch.
+  void forceRefresh({bool full = true});
+
+  /// Loads an older page of messages before the oldest currently loaded
+  /// message. Returns true if more older messages may still exist.
+  Future<bool> loadOlder();
+
+  bool get hasMoreOlder;
 
   /// [localEcho] shows the message immediately; the server copy replaces it
   /// once the insert lands.

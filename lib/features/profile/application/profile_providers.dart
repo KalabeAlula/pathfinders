@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../core/application/offline_status.dart';
+import '../../../core/storage/storage_providers.dart';
 import '../../auth/application/auth_providers.dart';
 import '../../circle/application/circle_providers.dart';
 import '../../circle/data/supabase_circle_repository.dart';
+import '../data/profile_cache.dart';
 import '../data/supabase_profile_repository.dart';
 import '../domain/animal_avatar.dart';
 import '../domain/profile_details.dart';
@@ -21,6 +24,11 @@ ProfileRepository profileRepository(Ref ref, String userId) =>
     SupabaseProfileRepository(
       ref.watch(supabaseClientProvider),
       userId: userId,
+      cache: ProfileCache(
+        ref.watch(sharedPreferencesProvider),
+        userId: userId,
+      ),
+      offlineStatus: ref.watch(offlineStatusProvider),
     );
 
 /// The member's own profile, kept live so the header and avatar picker follow

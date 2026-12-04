@@ -3,20 +3,30 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../../../core/application/offline_status.dart';
 import '../domain/animal_avatar.dart';
 import '../domain/profile_details.dart';
 import '../domain/profile_failure.dart';
 import '../domain/profile_repository.dart';
+import 'profile_cache.dart';
 
 /// Reads and edits the signed-in member's row in `public.profiles`.
 ///
 /// The realtime channel is what makes a name or avatar change visible to the
 /// member's circles without a reload.
 class SupabaseProfileRepository implements ProfileRepository {
-  SupabaseProfileRepository(this._client, {required this.userId});
+  SupabaseProfileRepository(
+    this._client, {
+    required this.userId,
+    ProfileCache? cache,
+    OfflineStatus? offlineStatus,
+  }) : _cache = cache,
+       _offlineStatus = offlineStatus;
 
   final sb.SupabaseClient _client;
   final String userId;
+  final ProfileCache? _cache;
+  final OfflineStatus? _offlineStatus;
   int _channelSequence = 0;
 
   @override
@@ -35,10 +45,30 @@ class SupabaseProfileRepository implements ProfileRepository {
         .subscribe();
 
     try {
-      yield await _fetch();
+      final cached = _cache?.read();
+      if (cached != null) {
+        yield cached;
+      }
+
+      try {
+        final fresh = await _fetch();
+        _offlineStatus?.markOnline();
+        await _cache?.write(fresh);
+        yield fresh;
+      } catch (error) {
+        if (cached != null) {
+          _offlineStatus?.markOffline();
+        } else {
+          rethrow;
+        }
+      }
+
       await for (final _ in changes.stream) {
         try {
-          yield await _fetch();
+          final fresh = await _fetch();
+          _offlineStatus?.markOnline();
+          await _cache?.write(fresh);
+          yield fresh;
         } catch (_) {
           // Keep the last good profile visible; the next event retries.
         }

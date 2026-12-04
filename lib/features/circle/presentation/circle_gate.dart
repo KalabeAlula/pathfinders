@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/navigation/main_shell_screen.dart';
 import '../../../app/widgets/onboarding_shell.dart';
 import '../../auth/application/auth_providers.dart';
+import '../../chat/application/chat_providers.dart';
 import '../../location/application/telemetry_providers.dart';
 import '../../milestones/application/countdown_reminder_providers.dart';
 import '../application/circle_providers.dart';
@@ -35,6 +36,13 @@ class CircleGate extends ConsumerWidget {
         context,
       ).showSnackBar(SnackBar(content: Text("You're no longer in $notice.")));
     });
+
+    // Pre-warm group chat as soon as the active circleId is known (even from
+    // local cache on frame 1) instead of waiting for CircleSnapshot -> MainShellScreen.
+    final activeCircleId = ref.watch(activeCircleControllerProvider(userId));
+    if (activeCircleId != null) {
+      ref.listen(circleMessagesProvider(activeCircleId), (_, _) {});
+    }
 
     if (circles.hasError && !circles.hasValue) {
       return _errorStatus(ref, circles.error!, () {

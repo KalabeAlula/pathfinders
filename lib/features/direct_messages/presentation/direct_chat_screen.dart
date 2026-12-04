@@ -64,11 +64,32 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
   String? _threadId;
   String? _highlightedId;
   Timer? _highlightTimer;
+  bool _loadingOlder = false;
 
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _initThread();
+  }
+
+  void _onScroll() {
+    final threadId = _threadId;
+    if (_loadingOlder || threadId == null || !_scroll.hasClients) return;
+    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 300) {
+      unawaited(_loadOlderMessages(threadId));
+    }
+  }
+
+  Future<void> _loadOlderMessages(String threadId) async {
+    final repo = ref.read(dmRepositoryProvider(threadId));
+    if (!repo.hasMoreOlder || _loadingOlder) return;
+    setState(() => _loadingOlder = true);
+    try {
+      await repo.loadOlder();
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
   }
 
   Future<void> _initThread() async {
@@ -638,8 +659,22 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
                       reverse: true,
                       scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                      itemCount: items.length,
+                      itemCount: items.length + (_loadingOlder ? 1 : 0),
                       itemBuilder: (context, index) {
+                        if (_loadingOlder && index == items.length) {
+                          return const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: Center(
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            ),
+                          );
+                        }
                         final message = items[items.length - 1 - index];
                         final isMine = message.senderId == currentUserId;
                         final highlighted = message.id == _highlightedId;

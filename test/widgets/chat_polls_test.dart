@@ -51,7 +51,14 @@ class _FakeChatRepository implements ChatRepository {
   final votes = <({String messageId, String optionId})>[];
 
   @override
-  void forceRefresh() {}
+  @override
+  bool get hasMoreOlder => false;
+
+  @override
+  Future<bool> loadOlder() async => false;
+
+  @override
+  void forceRefresh({bool full = true}) {}
 
   @override
   Stream<List<ChatMessage>> watchMessages() => Stream.value(messages);

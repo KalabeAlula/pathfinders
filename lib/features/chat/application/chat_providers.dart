@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../core/application/offline_status.dart';
 import '../../../core/storage/storage_providers.dart';
 import '../../auth/application/auth_providers.dart';
+import '../data/chat_cache.dart';
 import '../data/chat_seen_store.dart';
 import '../data/supabase_chat_repository.dart';
 import '../domain/chat_message.dart';
@@ -20,6 +22,11 @@ ChatRepository chatRepository(Ref ref, String circleId) =>
     SupabaseChatRepository(
       ref.watch(supabaseClientProvider),
       circleId: circleId,
+      cache: ChatCache(
+        ref.watch(sharedPreferencesProvider),
+        circleId: circleId,
+      ),
+      offlineStatus: ref.watch(offlineStatusProvider),
     );
 
 @riverpod

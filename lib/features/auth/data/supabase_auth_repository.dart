@@ -1,13 +1,17 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../../../core/storage/local_cache_cleaner.dart';
 import '../domain/auth_failure.dart';
 import '../domain/auth_repository.dart';
 import '../domain/auth_session.dart';
 
 class SupabaseAuthRepository implements AuthRepository {
-  SupabaseAuthRepository(this._client);
+  SupabaseAuthRepository(this._client, {SharedPreferences? preferences})
+    : _preferences = preferences;
 
   final sb.SupabaseClient _client;
+  final SharedPreferences? _preferences;
 
   @override
   AuthSession? get currentSession => _toSession(_client.auth.currentSession);
@@ -130,6 +134,11 @@ class SupabaseAuthRepository implements AuthRepository {
       await _client.auth.signOut();
     } on sb.AuthException catch (error) {
       throw _mapFailure(error);
+    } finally {
+      final prefs = _preferences;
+      if (prefs != null) {
+        await LocalCacheCleaner.clearAll(prefs);
+      }
     }
   }
 
@@ -148,6 +157,10 @@ class SupabaseAuthRepository implements AuthRepository {
         await _client.auth.signOut();
       } catch (_) {
         // Session may already be invalidated after user deletion.
+      }
+      final prefs = _preferences;
+      if (prefs != null) {
+        await LocalCacheCleaner.clearAll(prefs);
       }
     } on AuthFailure {
       rethrow;

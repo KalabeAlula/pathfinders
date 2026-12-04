@@ -4,7 +4,9 @@ import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../../../core/application/offline_status.dart';
 import '../../chat/domain/chat_message.dart';
+import 'dm_cache.dart';
 import '../domain/dm_failure.dart';
 import '../domain/dm_message.dart';
 import '../domain/dm_repository.dart';
@@ -12,18 +14,32 @@ import '../domain/dm_thread.dart';
 
 /// Supabase implementation of DM repository.
 class SupabaseDmRepository implements DmRepository {
-  SupabaseDmRepository(this._client, {required this.threadId});
+  SupabaseDmRepository(
+    this._client, {
+    required this.threadId,
+    DmCache? cache,
+    OfflineStatus? offlineStatus,
+  }) : _cache = cache,
+       _offlineStatus = offlineStatus;
 
   final sb.SupabaseClient _client;
   final String threadId;
+  final DmCache? _cache;
+  final OfflineStatus? _offlineStatus;
 
   DateTime? _cursor;
   final List<_PendingEcho> _pending = [];
   final Set<String> _confirmedIds = {};
   final StreamController<void> _wake = StreamController<void>.broadcast();
   bool _needsFullFetch = true;
+  bool _hasMoreOlder = true;
+  bool _loadingOlder = false;
+  List<DmMessage> _lastMessages = const [];
+  final List<DmMessage> _olderPages = [];
 
-  static const _refreshDebounce = Duration(milliseconds: 250);
+  static const _initialLimit = 45;
+  static const _pageLimit = 40;
+  static const _refreshDebounce = Duration(milliseconds: 50);
   static const _cursorOverlap = Duration(seconds: 5);
 
   static const _columns =
@@ -35,14 +51,75 @@ class SupabaseDmRepository implements DmRepository {
       '(display_name, avatar_color)';
 
   @override
-  void forceRefresh(String threadId) {
+  bool get hasMoreOlder => _hasMoreOlder;
+
+  @override
+  void forceRefresh(String threadId, {bool full = true}) {
     if (threadId != this.threadId) return;
-    _needsFullFetch = true;
+    if (full || _cursor == null) {
+      _needsFullFetch = true;
+    }
     developer.log(
-      'forceRefresh requested for thread $threadId',
+      'forceRefresh(full=$full) requested for thread $threadId',
       name: 'pathfinders.dm',
     );
     _wake.add(null);
+  }
+
+  @override
+  Future<bool> loadOlder() async {
+    if (!_hasMoreOlder || _loadingOlder || _lastMessages.isEmpty) {
+      return _hasMoreOlder;
+    }
+    _loadingOlder = true;
+    try {
+      final oldest = _lastMessages.first.createdAt;
+      final response = await _client
+          .from('direct_messages')
+          .select('''
+            $_columns,
+            reply_to:direct_messages!reply_to_id(
+              id, sender_id, kind, body, place_label, attachment_name,
+              sender:profiles!direct_messages_sender_id_fkey(display_name)
+            )
+          ''')
+          .eq('thread_id', threadId)
+          .lt('created_at', oldest.toUtc().toIso8601String())
+          .order('created_at', ascending: false)
+          .limit(_pageLimit);
+
+      if (response.length < _pageLimit) {
+        _hasMoreOlder = false;
+      }
+      if (response.isEmpty) return _hasMoreOlder;
+
+      final older = <DmMessage>[];
+      for (final row in response) {
+        final message = _parseMessage(row);
+        if (message != null) older.add(message);
+      }
+      older.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+
+      final unique = <String, DmMessage>{
+        for (final m in older) m.id: m,
+        for (final m in _lastMessages) m.id: m,
+      };
+      final merged = unique.values.toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      _olderPages.insertAll(0, older);
+      _lastMessages = merged;
+      _wake.add(null);
+      return _hasMoreOlder;
+    } catch (error) {
+      developer.log(
+        'Could not load older DM messages',
+        name: 'pathfinders.dm',
+        error: error,
+      );
+      return _hasMoreOlder;
+    } finally {
+      _loadingOlder = false;
+    }
   }
 
   @override
@@ -62,6 +139,11 @@ class SupabaseDmRepository implements DmRepository {
     var fetching = false;
     var fetchAgain = false;
 
+    void emitMessages() {
+      if (out.isClosed) return;
+      out.add([...messages, ..._pending.map((p) => p.message)]);
+    }
+
     Future<void> refresh() async {
       if (fetching) {
         fetchAgain = true;
@@ -76,18 +158,31 @@ class SupabaseDmRepository implements DmRepository {
               'refresh: needsFullFetch=$_needsFullFetch cursor=$_cursor',
               name: 'pathfinders.dm',
             );
-            messages = _needsFullFetch
-                ? await _fetch()
-                : await _fetchSince(messages);
+            if (_needsFullFetch) {
+              final freshWindow = await _fetch();
+              if (_olderPages.isEmpty) {
+                messages = freshWindow;
+              } else {
+                final unique = <String, DmMessage>{
+                  for (final m in _olderPages) m.id: m,
+                  for (final m in freshWindow) m.id: m,
+                };
+                messages = unique.values.toList()
+                  ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+              }
+            } else {
+              messages = await _fetchSince(messages);
+            }
             _needsFullFetch = false;
             _dropConfirmed(messages);
+            _lastMessages = messages;
+            _offlineStatus?.markOnline();
+            unawaited(_cache?.write(messages));
             developer.log(
               'refresh: loaded ${messages.length} messages',
               name: 'pathfinders.dm',
             );
-            if (!out.isClosed) {
-              out.add([...messages, ..._pending.map((p) => p.message)]);
-            }
+            emitMessages();
           } catch (error, stack) {
             developer.log(
               'Could not refresh DM thread',
@@ -95,6 +190,10 @@ class SupabaseDmRepository implements DmRepository {
               error: error,
               stackTrace: stack,
             );
+            if (messages.isNotEmpty) {
+              _offlineStatus?.markOffline();
+              return;
+            }
             if (!out.isClosed) {
               out.addError(error, stack);
             }
@@ -117,7 +216,51 @@ class SupabaseDmRepository implements DmRepository {
       final messageInsert =
           message['event'] == 'INSERT' &&
           (table == null || table == 'direct_messages');
-      if (!messageInsert) _needsFullFetch = true;
+      if (!messageInsert) {
+        _needsFullFetch = true;
+        scheduleRefresh();
+        return;
+      }
+
+      // Fast-path: if the broadcast carries the full record for a simple
+      // message, merge it immediately in 0ms without an extra HTTP round-trip.
+      final record = body is Map ? (body['record'] ?? body['new']) : null;
+      if (record is Map<String, dynamic> &&
+          record['id'] is String &&
+          record['sender_id'] is String &&
+          record['created_at'] is String &&
+          record['reply_to_id'] == null) {
+        final senderId = record['sender_id'] as String;
+        final knownSender = _lastMessages
+            .cast<DmMessage?>()
+            .firstWhere((m) => m?.senderId == senderId, orElse: () => null);
+        if (knownSender != null) {
+          final parsed = _parseMessage({
+            ...record,
+            'thread_id': record['thread_id'] ?? threadId,
+            'sender': {
+              'display_name': knownSender.senderName,
+              'avatar_color': knownSender.senderAvatarColor,
+            },
+          });
+          if (parsed != null) {
+            final unique = <String, DmMessage>{
+              for (final m in messages) m.id: m,
+              parsed.id: parsed,
+            };
+            messages = unique.values.toList()
+              ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+            _lastMessages = messages;
+            _cursor = messages
+                .map((m) => m.createdAt)
+                .reduce((a, b) => a.isAfter(b) ? a : b);
+            unawaited(_cache?.write(messages));
+            emitMessages();
+            return;
+          }
+        }
+      }
+
       scheduleRefresh();
     }
 
@@ -143,8 +286,26 @@ class SupabaseDmRepository implements DmRepository {
                 error: error,
               );
             });
-      wake = _wake.stream.listen((_) => unawaited(refresh()));
-      unawaited(refresh());
+      wake = _wake.stream.listen((_) {
+        if (_lastMessages.length > messages.length) {
+          messages = _lastMessages;
+          emitMessages();
+        } else {
+          unawaited(refresh());
+        }
+      });
+      unawaited(() async {
+        final cached = await _cache?.read();
+        if (cached != null && cached.isNotEmpty && !out.isClosed) {
+          messages = cached;
+          _lastMessages = cached;
+          _cursor = cached
+              .map((m) => m.createdAt)
+              .reduce((a, b) => a.isAfter(b) ? a : b);
+          emitMessages();
+        }
+        await refresh();
+      }());
     };
 
     out.onCancel = () async {
@@ -176,7 +337,9 @@ class SupabaseDmRepository implements DmRepository {
         ''')
         .eq('thread_id', threadId)
         .order('created_at', ascending: false)
-        .limit(200);
+        .limit(_initialLimit);
+
+    _hasMoreOlder = response.length >= _initialLimit;
 
     developer.log(
       'Received ${response.length} rows from database',

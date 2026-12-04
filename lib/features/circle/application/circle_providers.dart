@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../core/application/offline_status.dart';
 import '../../../core/storage/storage_providers.dart';
 import '../../auth/application/auth_providers.dart';
 import '../../chat/application/chat_providers.dart';
+import '../../chat/data/chat_cache.dart';
 import '../../memories/application/memories_providers.dart';
 import '../../milestones/application/milestones_providers.dart';
 import '../data/active_circle_store.dart';
+import '../data/circle_cache.dart';
 import '../data/supabase_circle_repository.dart';
 import '../domain/circle_repository.dart';
 import '../domain/circle_snapshot.dart';
@@ -17,7 +20,12 @@ part 'circle_providers.g.dart';
 
 @Riverpod(keepAlive: true)
 CircleRepository circleRepository(Ref ref, String userId) =>
-    SupabaseCircleRepository(ref.watch(supabaseClientProvider), userId: userId);
+    SupabaseCircleRepository(
+      ref.watch(supabaseClientProvider),
+      userId: userId,
+      preferences: ref.watch(sharedPreferencesProvider),
+      offlineStatus: ref.watch(offlineStatusProvider),
+    );
 
 @Riverpod(keepAlive: true)
 ActiveCircleStore activeCircleStore(Ref ref) =>
@@ -239,10 +247,13 @@ class ActiveCircleController extends _$ActiveCircleController {
   }
 
   Future<void> _clearMembershipCaches(String circleId) {
+    final prefs = ref.read(sharedPreferencesProvider);
     return Future.wait([
       ref.read(memoriesCacheProvider(circleId)).clear(),
       ref.read(milestonesCacheProvider(circleId)).clear(),
       ref.read(chatSeenStoreProvider).clear(circleId),
+      CircleSnapshotCache(prefs, circleId: circleId).clear(),
+      ChatCache(prefs, circleId: circleId).clear(),
     ]);
   }
 }

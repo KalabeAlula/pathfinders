@@ -74,6 +74,12 @@ abstract interface class DmRepository {
   /// Mark thread as read
   Future<void> markThreadRead(String threadId);
 
-  /// Forces an immediate re-fetch (after app resume)
-  void forceRefresh(String threadId);
+  /// Forces an immediate re-fetch (after app resume or tab switch).
+  void forceRefresh(String threadId, {bool full = true});
+
+  /// Loads an older page of messages before the oldest currently loaded
+  /// message. Returns true if more older messages may still exist.
+  Future<bool> loadOlder();
+
+  bool get hasMoreOlder;
 }

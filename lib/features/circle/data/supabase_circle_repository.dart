@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../../../core/application/offline_status.dart';
 import '../../location/data/member_status_mapper.dart';
 import '../domain/circle.dart';
 import '../domain/circle_failure.dart';
@@ -12,6 +14,7 @@ import '../domain/circle_snapshot.dart';
 import '../domain/circle_summary.dart';
 import '../domain/group_type.dart';
 import '../domain/user_profile.dart';
+import 'circle_cache.dart';
 
 /// Reads the signed-in user's groups and refreshes them on realtime changes.
 ///
@@ -19,10 +22,18 @@ import '../domain/user_profile.dart';
 /// disposes exactly the old stream; there is no shared channel that could leak
 /// a listener from the group the member just left.
 class SupabaseCircleRepository implements CircleRepository {
-  SupabaseCircleRepository(this._client, {required this.userId});
+  SupabaseCircleRepository(
+    this._client, {
+    required this.userId,
+    SharedPreferences? preferences,
+    OfflineStatus? offlineStatus,
+  }) : _preferences = preferences,
+       _offlineStatus = offlineStatus;
 
   final sb.SupabaseClient _client;
   final String userId;
+  final SharedPreferences? _preferences;
+  final OfflineStatus? _offlineStatus;
   int _channelSequence = 0;
   final Set<void Function()> _refreshers = {};
 
@@ -36,15 +47,23 @@ class SupabaseCircleRepository implements CircleRepository {
 
   @override
   Stream<List<CircleSummary>> watchCircles() {
+    final cache = _preferences == null
+        ? null
+        : CircleListCache(_preferences, userId: userId);
     return _liveStream(
       channelName: 'circle-list-$userId-${_channelSequence++}',
       tables: const ['circle_members', 'circles', 'circle_destinations'],
       fetch: _fetchSummaries,
+      readCache: cache == null ? null : cache.read,
+      writeCache: cache == null ? null : cache.write,
     );
   }
 
   @override
   Stream<CircleSnapshot?> watchCircle(String circleId) {
+    final cache = _preferences == null
+        ? null
+        : CircleSnapshotCache(_preferences, circleId: circleId);
     return _liveStream(
       channelName: 'circle-$circleId-$userId-${_channelSequence++}',
       tables: const [
@@ -54,6 +73,11 @@ class SupabaseCircleRepository implements CircleRepository {
         'profiles',
       ],
       fetch: () => _fetch(circleId),
+      readCache: cache == null ? null : cache.read,
+      writeCache: cache == null
+          ? null
+          : (snapshot) =>
+                snapshot == null ? cache.clear() : cache.write(snapshot),
     );
   }
 
@@ -61,6 +85,8 @@ class SupabaseCircleRepository implements CircleRepository {
     required String channelName,
     required List<String> tables,
     required Future<T> Function() fetch,
+    T? Function()? readCache,
+    Future<void> Function(T value)? writeCache,
   }) async* {
     final changes = StreamController<void>.broadcast();
     Timer? debounce;
@@ -91,11 +117,37 @@ class SupabaseCircleRepository implements CircleRepository {
     channel.subscribe();
 
     try {
-      yield await fetch();
+      final cached = readCache?.call();
+      if (cached != null) {
+        yield cached;
+      }
+
+      try {
+        final fresh = await fetch();
+        _offlineStatus?.markOnline();
+        if (writeCache != null) await writeCache(fresh);
+        yield fresh;
+      } catch (error) {
+        if (cached != null) {
+          _offlineStatus?.markOffline();
+          developer.log(
+            'Serving cached circle data while offline',
+            name: 'pathfinders.circle',
+            error: error,
+          );
+        } else {
+          rethrow;
+        }
+      }
+
       await for (final _ in changes.stream) {
         try {
-          yield await fetch();
+          final fresh = await fetch();
+          _offlineStatus?.markOnline();
+          if (writeCache != null) await writeCache(fresh);
+          yield fresh;
         } catch (error) {
+          _offlineStatus?.markOffline();
           // Keep showing the last good state; the next event retries.
           developer.log(
             'Could not refresh circle data',
@@ -239,23 +291,27 @@ class SupabaseCircleRepository implements CircleRepository {
       ];
       if (orderedIds.isEmpty) return const [];
 
-      final circleRows = await _client
-          .from('circles')
-          .select(
-            'id, name, group_type, pet_id, pet_species, pet_name, pet_level, '
-            'pet_energy, pet_updated_at, created_at',
-          )
-          .inFilter('id', orderedIds);
+      final results = await Future.wait([
+        _client
+            .from('circles')
+            .select(
+              'id, name, group_type, pet_id, pet_species, pet_name, pet_level, '
+              'pet_energy, pet_updated_at, created_at',
+            )
+            .inFilter('id', orderedIds),
+        _client
+            .from('circle_members')
+            .select('circle_id')
+            .inFilter('circle_id', orderedIds),
+        _client
+            .from('circle_destinations')
+            .select('circle_id')
+            .inFilter('circle_id', orderedIds),
+      ]);
 
-      final memberRows = await _client
-          .from('circle_members')
-          .select('circle_id')
-          .inFilter('circle_id', orderedIds);
-
-      final destinationRows = await _client
-          .from('circle_destinations')
-          .select('circle_id')
-          .inFilter('circle_id', orderedIds);
+      final circleRows = results[0];
+      final memberRows = results[1];
+      final destinationRows = results[2];
 
       final counts = <String, int>{};
       for (final row in memberRows) {
@@ -308,12 +364,25 @@ class SupabaseCircleRepository implements CircleRepository {
         for (final row in membershipRows) row['user_id'] as String,
       ];
 
-      final profileRows = orderedIds.isEmpty
-          ? const <Map<String, dynamic>>[]
-          : await _client
-                .from('profiles')
-                .select('id, display_name, avatar_color, avatar_id')
-                .inFilter('id', orderedIds);
+      final results = orderedIds.isEmpty
+          ? const [<Map<String, dynamic>>[], <Map<String, dynamic>>[]]
+          : await Future.wait([
+              _client
+                  .from('profiles')
+                  .select('id, display_name, avatar_color, avatar_id')
+                  .inFilter('id', orderedIds),
+              _client
+                  .from('member_status')
+                  .select(
+                    'user_id, latitude, longitude, accuracy_meters, '
+                    'battery_percent, is_charging, speed_kph, privacy_mode, '
+                    'arrived_at, updated_at',
+                  )
+                  .inFilter('user_id', orderedIds),
+            ]);
+
+      final profileRows = results[0];
+      final statusRows = results[1];
 
       final profiles = {
         for (final row in profileRows)
@@ -324,17 +393,6 @@ class SupabaseCircleRepository implements CircleRepository {
             avatarId: _optionalText(row['avatar_id']),
           ),
       };
-
-      final statusRows = orderedIds.isEmpty
-          ? const <Map<String, dynamic>>[]
-          : await _client
-                .from('member_status')
-                .select(
-                  'user_id, latitude, longitude, accuracy_meters, '
-                  'battery_percent, is_charging, speed_kph, privacy_mode, '
-                  'arrived_at, updated_at',
-                )
-                .inFilter('user_id', orderedIds);
 
       final now = DateTime.now();
       final statuses = {

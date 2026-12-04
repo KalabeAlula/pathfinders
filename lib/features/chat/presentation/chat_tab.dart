@@ -21,6 +21,7 @@ import '../../location/application/telemetry_providers.dart';
 import '../../location/domain/geo_point.dart';
 import '../../navigation/application/navigation_providers.dart';
 import '../../navigation/domain/navigation_failure.dart';
+import '../../profile/application/profile_providers.dart';
 import '../application/chat_notification_providers.dart';
 import '../application/chat_providers.dart';
 import '../domain/chat_failure.dart';
@@ -83,13 +84,14 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
   final _mention = ValueNotifier<ChatMentionDraft?>(null);
   String? _highlightedId;
   Timer? _highlightTimer;
+  bool _loadingOlder = false;
 
   List<UserProfile> get _memberProfiles => [
     for (final member in widget.members) member.profile,
   ];
 
-  /// Null when the snapshot has not loaded the caller yet; the repository
-  /// then sends without a local echo.
+  /// Falls back to [profileControllerProvider] when [widget.members] does not
+  /// yet contain the caller so optimistic echo still works.
   ChatSender? get _localEcho {
     for (final member in widget.members) {
       final profile = member.profile;
@@ -99,6 +101,13 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
           avatarColor: profile.avatarColor,
         );
       }
+    }
+    final live = ref.read(profileControllerProvider(widget.currentUserId)).value;
+    if (live != null) {
+      return ChatSender(
+        displayName: live.displayName,
+        avatarColor: 0xFF6F9E62,
+      );
     }
     return null;
   }
@@ -113,8 +122,27 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
     super.initState();
     _text = _MentionTextEditingController(members: _memberProfiles)
       ..addListener(_onTextChanged);
+    _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
     if (widget.active) _markSeenAfterFrame();
+  }
+
+  void _onScroll() {
+    if (_loadingOlder || !_scroll.hasClients) return;
+    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 300) {
+      unawaited(_loadOlderMessages());
+    }
+  }
+
+  Future<void> _loadOlderMessages() async {
+    final repo = ref.read(chatRepositoryProvider(widget.circleId));
+    if (!repo.hasMoreOlder || _loadingOlder) return;
+    setState(() => _loadingOlder = true);
+    try {
+      await repo.loadOlder();
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
   }
 
   @override
@@ -123,13 +151,14 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
     _text.members = _memberProfiles;
     if (widget.active && !oldWidget.active) {
       debugPrint(
-        '[ChatTab] became active — marking seen and forcing re-fetch for ${widget.circleId}',
+        '[ChatTab] became active — marking seen and delta-refreshing ${widget.circleId}',
       );
       _markSeenAfterFrame();
-      // The tab may have been inactive (not on screen) while backgrounded, so
-      // the lifecycle observer's forceRefresh would not have fired. Trigger it
-      // here too, so switching to the chat tab always shows the latest messages.
-      ref.read(chatRepositoryProvider(widget.circleId)).forceRefresh();
+      // The tab may have been inactive (not on screen) while backgrounded;
+      // delta-sync when a cursor exists so switching tabs feels instant.
+      ref
+          .read(chatRepositoryProvider(widget.circleId))
+          .forceRefresh(full: false);
     }
   }
 
@@ -753,8 +782,22 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                             1000,
                           ),
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                          itemCount: items.length,
+                          itemCount: items.length + (_loadingOlder ? 1 : 0),
                           itemBuilder: (context, index) {
+                            if (_loadingOlder && index == items.length) {
+                              return const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Center(
+                                  child: SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
                             final message = items[items.length - 1 - index];
                             return RepaintBoundary(
                               child: _MessageItem(

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/application/offline_status.dart';
 import '../../core/notifications/push_token_registration.dart';
 import '../../features/auth/application/auth_providers.dart';
 import '../../features/chat/application/chat_notification_providers.dart';
@@ -70,6 +71,7 @@ class MainShellScreen extends ConsumerWidget {
     final activeNudge = ref.watch(
       nudgeControllerProvider(circleId, currentUserId),
     );
+    final offlineStatus = ref.watch(offlineStatusProvider);
     final tripActive = ref.watch(
       navigationControllerProvider(circleId).select((state) => state.isActive),
     );
@@ -257,12 +259,18 @@ class MainShellScreen extends ConsumerWidget {
       unreadChats: tab == AppTab.chat ? 0 : unreadChats,
       newMemories: newMemories,
       dockVisible: !(tab == AppTab.map && tripActive),
-      overlay: activeNudge == null
-          ? null
-          : WarmthBanner(
+      overlay: activeNudge != null
+          ? WarmthBanner(
               emoji: activeNudge.warmth.emoji,
               message: warmthBannerMessage(activeNudge, currentUserId),
               isIncoming: activeNudge.fromUserId != currentUserId,
+            )
+          : ListenableBuilder(
+              listenable: offlineStatus,
+              builder: (context, _) {
+                if (!offlineStatus.isOffline) return const SizedBox.shrink();
+                return const _OfflineBanner();
+              },
             ),
       children: [
         CircleTab(
@@ -303,6 +311,45 @@ class MainShellScreen extends ConsumerWidget {
           currentUserId: currentUserId,
         ),
       ],
+    );
+  }
+}
+
+class _OfflineBanner extends StatelessWidget {
+  const _OfflineBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.6),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.cloud_off_rounded,
+              size: 14,
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Offline · Showing saved data',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

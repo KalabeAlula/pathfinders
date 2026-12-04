@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../core/application/offline_status.dart';
+import '../../../core/storage/storage_providers.dart';
 import '../../auth/application/auth_providers.dart';
+import '../data/dm_cache.dart';
 import '../data/supabase_dm_repository.dart';
 import '../domain/dm_message.dart';
 import '../domain/dm_repository.dart';
@@ -16,6 +19,11 @@ DmRepository dmRepository(Ref ref, String threadId) =>
     SupabaseDmRepository(
       ref.watch(supabaseClientProvider),
       threadId: threadId,
+      cache: DmCache(
+        ref.watch(sharedPreferencesProvider),
+        threadId: threadId,
+      ),
+      offlineStatus: ref.watch(offlineStatusProvider),
     );
 
 /// Stream of messages in a specific DM thread

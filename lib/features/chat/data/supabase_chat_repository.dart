@@ -5,7 +5,9 @@ import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../../../core/application/offline_status.dart';
 import 'attachment_service.dart';
+import 'chat_cache.dart';
 import '../domain/chat_failure.dart';
 import '../domain/chat_gif.dart';
 import '../domain/chat_message.dart';
@@ -23,10 +25,18 @@ import '../domain/chat_thread.dart';
 /// Changes arrive over the circle's private broadcast topic, fed by a database
 /// trigger, so delivery skips per-subscriber RLS checks.
 class SupabaseChatRepository implements ChatRepository {
-  SupabaseChatRepository(this._client, {required this.circleId});
+  SupabaseChatRepository(
+    this._client, {
+    required this.circleId,
+    ChatCache? cache,
+    OfflineStatus? offlineStatus,
+  }) : _cache = cache,
+       _offlineStatus = offlineStatus;
 
   final sb.SupabaseClient _client;
   final String circleId;
+  final ChatCache? _cache;
+  final OfflineStatus? _offlineStatus;
 
   /// Service for handling file uploads/downloads
   late final AttachmentService _attachmentService = AttachmentService(_client);
@@ -42,6 +52,9 @@ class SupabaseChatRepository implements ChatRepository {
 
   /// The last good thread, used to resolve what a tap should toggle.
   List<ChatMessage> _lastThread = const [];
+  bool _hasMoreOlder = true;
+  bool _loadingOlder = false;
+  final List<ChatMessage> _olderPages = [];
 
   /// Votes this device has cast but not yet seen in a fetch, keyed by message
   /// id; the value is the chosen option, or null when the vote was cleared.
@@ -52,8 +65,10 @@ class SupabaseChatRepository implements ChatRepository {
   /// stream closure (e.g. after the app returns to the foreground).
   bool _needsFullFetch = true;
 
+  static const _initialLimit = 45;
+  static const _pageLimit = 40;
   static const _cursorOverlap = Duration(seconds: 5);
-  static const _refreshDebounce = Duration(milliseconds: 250);
+  static const _refreshDebounce = Duration(milliseconds: 50);
 
   static const _columns =
       'id, sender_id, kind, body, latitude, longitude, place_label, '
@@ -70,15 +85,60 @@ class SupabaseChatRepository implements ChatRepository {
       'sender:profiles!chat_messages_sender_id_fkey(display_name)';
 
   @override
-  void forceRefresh() {
-    // A full fetch ensures any messages that arrived while the WebSocket was
-    // suspended (app backgrounded) are loaded, not just an incremental diff.
-    _needsFullFetch = true;
+  bool get hasMoreOlder => _hasMoreOlder;
+
+  @override
+  void forceRefresh({bool full = true}) {
+    // A full fetch ensures any edits, deletes, or poll votes that arrived
+    // while offline or backgrounded are reconciled; tab switches can use an
+    // incremental diff when a cursor is already available.
+    if (full || _cursor == null) {
+      _needsFullFetch = true;
+    }
     developer.log(
-      'forceRefresh requested — will do a full fetch on next wake',
+      'forceRefresh(full=$full) requested — needsFullFetch=$_needsFullFetch',
       name: 'pathfinders.chat',
     );
     _wake.add(null);
+  }
+
+  @override
+  Future<bool> loadOlder() async {
+    if (!_hasMoreOlder || _loadingOlder || _lastThread.isEmpty) {
+      return _hasMoreOlder;
+    }
+    _loadingOlder = true;
+    try {
+      final oldest = _lastThread.first.createdAt;
+      final rows = await _client
+          .from('chat_messages')
+          .select(_columns)
+          .eq('circle_id', circleId)
+          .lt('created_at', oldest.toUtc().toIso8601String())
+          .order('created_at', ascending: false)
+          .limit(_pageLimit);
+
+      if (rows.length < _pageLimit) {
+        _hasMoreOlder = false;
+      }
+      if (rows.isEmpty) return _hasMoreOlder;
+
+      final replies = await _replyIndex(_lastThread, rows);
+      final older = [for (final row in rows.reversed) _message(row, replies)];
+      _olderPages.insertAll(0, older);
+      _lastThread = mergeChatThread(thread: older, optimistic: _lastThread);
+      _wake.add(null);
+      return _hasMoreOlder;
+    } catch (error) {
+      developer.log(
+        'Could not load older chat messages',
+        name: 'pathfinders.chat',
+        error: error,
+      );
+      return _hasMoreOlder;
+    } finally {
+      _loadingOlder = false;
+    }
   }
 
   @override
@@ -88,11 +148,22 @@ class SupabaseChatRepository implements ChatRepository {
     sb.RealtimeChannel? channel;
     StreamSubscription<void>? wake;
     var thread = const <ChatMessage>[];
-    // _needsFullFetch is an instance field so forceRefresh() can set it
-    // from outside this closure (e.g. on AppLifecycleState.resumed).
+    // Cold start always reconciles the latest 45 messages cleanly in the
+    // background after emitting cache, catching missed edits/deletes/votes.
     _needsFullFetch = true;
     var fetching = false;
     var fetchAgain = false;
+
+    void emitThread() {
+      if (out.isClosed) return;
+      final me = _client.auth.currentUser?.id;
+      out.add(
+        mergeChatThread(
+          thread: _withVotes(thread, me),
+          optimistic: _pending,
+        ),
+      );
+    }
 
     Future<void> refresh() async {
       if (fetching) {
@@ -108,28 +179,31 @@ class SupabaseChatRepository implements ChatRepository {
               'refresh: needsFullFetch=$_needsFullFetch cursor=$_cursor',
               name: 'pathfinders.chat',
             );
-            thread = _needsFullFetch
-                ? await _fetch()
-                : await _fetchSince(thread);
+            if (_needsFullFetch) {
+              final freshWindow = await _fetch();
+              thread = _olderPages.isEmpty
+                  ? freshWindow
+                  : mergeChatThread(thread: _olderPages, optimistic: freshWindow);
+            } else {
+              thread = await _fetchSince(thread);
+            }
             _needsFullFetch = false;
             _dropConfirmed(thread);
             _lastThread = thread;
+            _offlineStatus?.markOnline();
+            unawaited(_cache?.write(thread));
             developer.log(
               'refresh: loaded ${thread.length} messages',
               name: 'pathfinders.chat',
             );
             final me = _client.auth.currentUser?.id;
             _settleVotes(thread, me);
-            if (!out.isClosed) {
-              out.add(
-                mergeChatThread(
-                  thread: _withVotes(thread, me),
-                  optimistic: _pending,
-                ),
-              );
-            }
+            emitThread();
           } catch (error) {
-            // Keep showing the last good thread; the next event retries.
+            if (thread.isNotEmpty) {
+              _offlineStatus?.markOffline();
+            }
+            // Keep showing the last good / cached thread; the next event retries.
             developer.log(
               'Could not refresh the chat thread',
               name: 'pathfinders.chat',
@@ -156,7 +230,43 @@ class SupabaseChatRepository implements ChatRepository {
       final messageInsert =
           message['event'] == 'INSERT' &&
           (table == null || table == 'chat_messages');
-      if (!messageInsert) _needsFullFetch = true;
+      if (!messageInsert) {
+        _needsFullFetch = true;
+        scheduleRefresh();
+        return;
+      }
+
+      // Fast-path: if the broadcast carries the full record for a simple
+      // message, merge it immediately in 0ms without an extra HTTP round-trip.
+      final record = body is Map ? (body['record'] ?? body['new']) : null;
+      if (record is Map<String, dynamic> &&
+          record['id'] is String &&
+          record['sender_id'] is String &&
+          record['created_at'] is String &&
+          record['reply_to_id'] == null &&
+          record['kind'] != 'poll') {
+        final senderId = record['sender_id'] as String;
+        final knownSender = _lastThread
+            .cast<ChatMessage?>()
+            .firstWhere((m) => m?.senderId == senderId, orElse: () => null);
+        if (knownSender != null) {
+          final mergedRow = <String, dynamic>{
+            ...record,
+            'sender': {
+              'display_name': knownSender.senderName,
+              'avatar_color': knownSender.senderAvatarColor,
+            },
+          };
+          final parsed = _message(mergedRow, const {});
+          thread = mergeChatThread(thread: thread, optimistic: [parsed]);
+          _lastThread = thread;
+          _advanceCursor([record]);
+          unawaited(_cache?.write(thread));
+          emitThread();
+          return;
+        }
+      }
+
       scheduleRefresh();
     }
 
@@ -178,8 +288,29 @@ class SupabaseChatRepository implements ChatRepository {
                 error: error,
               );
             });
-      wake = _wake.stream.listen((_) => unawaited(refresh()));
-      unawaited(refresh());
+      wake = _wake.stream.listen((_) {
+        if (_lastThread.length > thread.length) {
+          thread = _lastThread;
+          emitThread();
+        } else {
+          unawaited(refresh());
+        }
+      });
+      unawaited(() async {
+        final cached = await _cache?.read();
+        if (cached != null && cached.isNotEmpty && !out.isClosed) {
+          thread = cached;
+          _lastThread = cached;
+          for (final m in cached) {
+            final cursor = _cursor;
+            if (cursor == null || m.createdAt.isAfter(cursor)) {
+              _cursor = m.createdAt;
+            }
+          }
+          emitThread();
+        }
+        await refresh();
+      }());
     };
 
     out.onCancel = () async {
@@ -594,8 +725,9 @@ class SupabaseChatRepository implements ChatRepository {
           .select(_columns)
           .eq('circle_id', circleId)
           .order('created_at', ascending: false)
-          .limit(100);
+          .limit(_initialLimit);
 
+      _hasMoreOlder = rows.length >= _initialLimit;
       final replies = await _replyIndex(const [], rows);
       _advanceCursor(rows);
 
