@@ -1139,11 +1139,12 @@ class _AvatarTile extends StatelessWidget {
         button: true,
         label: avatar.name,
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            AspectRatio(
-              aspectRatio: 1,
-              child: Container(
+            Expanded(
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: Container(
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
@@ -1186,6 +1187,8 @@ class _AvatarTile extends StatelessWidget {
                         ),
                       ),
                   ],
+                ),
+                  ),
                 ),
               ),
             ),
