@@ -54,8 +54,8 @@ class SupabaseCircleRepository implements CircleRepository {
       channelName: 'circle-list-$userId-${_channelSequence++}',
       tables: const ['circle_members', 'circles', 'circle_destinations'],
       fetch: _fetchSummaries,
-      readCache: cache == null ? null : cache.read,
-      writeCache: cache == null ? null : cache.write,
+      readCache: cache?.read,
+      writeCache: cache?.write,
     );
   }
 
@@ -73,7 +73,7 @@ class SupabaseCircleRepository implements CircleRepository {
         'profiles',
       ],
       fetch: () => _fetch(circleId),
-      readCache: cache == null ? null : cache.read,
+      readCache: cache?.read,
       writeCache: cache == null
           ? null
           : (snapshot) =>

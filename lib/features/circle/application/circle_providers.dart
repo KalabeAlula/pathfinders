@@ -248,12 +248,12 @@ class ActiveCircleController extends _$ActiveCircleController {
 
   Future<void> _clearMembershipCaches(String circleId) {
     final prefs = ref.read(sharedPreferencesProvider);
+    unawaited(ChatCache(prefs, circleId: circleId).clear());
     return Future.wait([
       ref.read(memoriesCacheProvider(circleId)).clear(),
       ref.read(milestonesCacheProvider(circleId)).clear(),
       ref.read(chatSeenStoreProvider).clear(circleId),
       CircleSnapshotCache(prefs, circleId: circleId).clear(),
-      ChatCache(prefs, circleId: circleId).clear(),
     ]);
   }
 }
