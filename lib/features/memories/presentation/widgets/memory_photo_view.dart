@@ -17,6 +17,7 @@ class MemoryPhotoView extends ConsumerWidget {
     this.borderRadius = 16,
     this.fit = BoxFit.cover,
     this.onTap,
+    this.heroTag,
   });
 
   final String path;
@@ -25,6 +26,7 @@ class MemoryPhotoView extends ConsumerWidget {
   final double borderRadius;
   final BoxFit fit;
   final VoidCallback? onTap;
+  final Object? heroTag;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -58,23 +60,28 @@ class MemoryPhotoView extends ConsumerWidget {
             final cacheWidth = (boxWidth * pixelRatio).round();
             final cacheHeight = (boxHeight * pixelRatio).round();
             return url.when(
-              data: (value) => Image(
-                // The fit policy caps both decoded dimensions while keeping
-                // the photo's aspect ratio; the default exact policy would
-                // stretch a photo that does not match the tile.
-                image: ResizeImage(
-                  NetworkImage(value),
-                  width: cacheWidth,
-                  height: cacheHeight,
-                  policy: ResizeImagePolicy.fit,
-                ),
-                width: width,
-                height: height,
-                fit: fit,
-                loadingBuilder: (context, child, progress) =>
-                    progress == null ? child : placeholder,
-                errorBuilder: (context, error, stack) => placeholder,
-              ),
+              data: (value) {
+                final image = Image(
+                  // The fit policy caps both decoded dimensions while keeping
+                  // the photo's aspect ratio; the default exact policy would
+                  // stretch a photo that does not match the tile.
+                  image: ResizeImage(
+                    NetworkImage(value),
+                    width: cacheWidth,
+                    height: cacheHeight,
+                    policy: ResizeImagePolicy.fit,
+                  ),
+                  width: width,
+                  height: height,
+                  fit: fit,
+                  loadingBuilder: (context, child, progress) =>
+                      progress == null ? child : placeholder,
+                  errorBuilder: (context, error, stack) => placeholder,
+                );
+                return heroTag == null
+                    ? image
+                    : Hero(tag: heroTag!, child: image);
+              },
               loading: () => placeholder,
               error: (error, stack) => placeholder,
             );

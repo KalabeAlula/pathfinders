@@ -34,6 +34,22 @@ Future<FileDownloadOutcome> downloadAndOpen({
   }
 }
 
+/// Web implementation that downloads an image via the Blob downloader.
+Future<FileDownloadOutcome> saveImage({
+  required String fileName,
+  required Future<List<int>> Function() fetchBytes,
+  String? mimeType,
+  Future<String> Function()? fallbackUrl,
+  String album = 'Pathfinders',
+}) {
+  return downloadAndOpen(
+    fileName: fileName,
+    fetchBytes: fetchBytes,
+    mimeType: mimeType,
+    fallbackUrl: fallbackUrl,
+  );
+}
+
 /// Web implementation that fetches bytes from [url] for a Blob download,
 /// falling back to opening [url] in a new tab if CORS blocks the fetch.
 Future<FileDownloadOutcome> downloadFromUrl({

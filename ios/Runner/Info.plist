@@ -10,6 +10,8 @@
 	<string>Pathfinders uses your location to keep sharing your live route with your circle members in real time while the app is closed or in the background. You can pause sharing at any time.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Pathfinders lets you attach a photo to a memory for your circle.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Pathfinders saves photos from chat and memories to your photo library when you tap Save.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

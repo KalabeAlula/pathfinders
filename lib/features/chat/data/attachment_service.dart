@@ -1,11 +1,20 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mime/mime.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/utils/file_downloader.dart';
+import '../../auth/application/auth_providers.dart';
 import '../domain/chat_failure.dart';
+
+/// Cached signed URL for a chat attachment in `chat-attachments`.
+final attachmentSignedUrlProvider = FutureProvider.autoDispose
+    .family<String, String>((ref, path) {
+      final client = ref.watch(supabaseClientProvider);
+      return client.storage.from('chat-attachments').createSignedUrl(path, 3600);
+    });
 
 /// Handles file uploads and downloads for chat attachments.
 ///
@@ -120,6 +129,43 @@ class AttachmentService {
     } catch (e) {
       if (e is ChatFailure) rethrow;
       throw ChatFailure('Could not download file: $e');
+    }
+  }
+
+  /// Saves an image attachment to the device gallery on mobile or triggers a
+  /// browser download on Web.
+  ///
+  /// Throws [ChatFailure] if the file is expired or saving fails.
+  Future<FileDownloadOutcome> saveImageFile({
+    required String path,
+    required String fileName,
+    required DateTime? expiresAt,
+    required bool expired,
+    String? mimeType,
+  }) async {
+    if (expired || (expiresAt != null && expiresAt.isBefore(DateTime.now()))) {
+      throw const ChatFailure(
+        'This file has expired and is no longer available.',
+      );
+    }
+
+    try {
+      return await FileDownloader.saveImage(
+        fileName: fileName,
+        mimeType: mimeType,
+        fetchBytes: () => _client.storage.from(_bucketId).download(path),
+        fallbackUrl: () => _client.storage.from(_bucketId).createSignedUrl(
+          path,
+          300,
+        ),
+      );
+    } on StorageException catch (e) {
+      throw ChatFailure('Could not save image: ${e.message}');
+    } on FileDownloadException catch (e) {
+      throw ChatFailure(e.message);
+    } catch (e) {
+      if (e is ChatFailure) rethrow;
+      throw ChatFailure('Could not save image: $e');
     }
   }
 

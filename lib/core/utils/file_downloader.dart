@@ -4,6 +4,9 @@ import 'file_downloader_stub.dart'
 
 /// Outcome of a file download/open request.
 enum FileDownloadOutcome {
+  /// Native platform saved an image to the device's photo gallery.
+  savedToGallery,
+
   /// Native platform opened the downloaded file in an external/system viewer.
   opened,
 
@@ -53,6 +56,26 @@ class FileDownloader {
     );
   }
 
+  /// Saves an image using [fetchBytes] to the device gallery on mobile
+  /// (into [album]) or triggers a browser Blob download on Web.
+  ///
+  /// On Web, if [fetchBytes] fails due to a network/CORS error and [fallbackUrl]
+  /// is provided, opens that URL in a new browser tab.
+  static Future<FileDownloadOutcome> saveImage({
+    required String fileName,
+    required Future<List<int>> Function() fetchBytes,
+    String? mimeType,
+    Future<String> Function()? fallbackUrl,
+    String album = 'Pathfinders',
+  }) {
+    return impl.saveImage(
+      fileName: fileName,
+      fetchBytes: fetchBytes,
+      mimeType: mimeType,
+      fallbackUrl: fallbackUrl,
+      album: album,
+    );
+  }
   /// Downloads a file from [url] and saves/opens it with [fileName].
   ///
   /// On Web, fetches bytes via `http.get` to trigger a Blob download with the

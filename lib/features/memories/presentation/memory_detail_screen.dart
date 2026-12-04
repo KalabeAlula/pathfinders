@@ -197,9 +197,11 @@ class _MemoryDetailScreenState extends ConsumerState<MemoryDetailScreen> {
                   width: double.infinity,
                   height: 260,
                   borderRadius: AppRadius.tile,
+                  heroTag: 'memory-detail-$photoPath',
                   onTap: () => showMemoryPhotoViewer(
                     context,
                     path: photoPath,
+                    heroTag: 'memory-detail-$photoPath',
                     label:
                         '${author?.firstName ?? 'Someone'} · '
                         '${timeAgo(memory.createdAt, now: now)}',
