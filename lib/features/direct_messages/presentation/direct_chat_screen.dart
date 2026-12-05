@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:mime/mime.dart';
 import '../../../app/widgets/member_avatar.dart';
 import '../../../core/application/clock_provider.dart';
 import '../../../core/utils/image_compressor.dart';
+import '../../../core/utils/keyboard_media.dart';
 import '../../auth/application/auth_providers.dart';
 import '../../chat/domain/chat_mentions.dart';
 import '../../chat/domain/chat_message.dart';
@@ -342,7 +344,33 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
 
     final file = result.first;
     final bytes = await file.readAsBytes();
-    final name = file.name;
+    await _sendFileBytes(bytes: bytes, fileName: file.name);
+  }
+
+  Future<void> _onContentInserted(KeyboardInsertedContent content) async {
+    final data = content.data;
+    if (data == null ||
+        data.isEmpty ||
+        _sending ||
+        _sharing ||
+        _editing != null) {
+      return;
+    }
+    await _sendFileBytes(
+      bytes: data,
+      fileName: keyboardInsertedFileName(content),
+      explicitMimeType: content.mimeType,
+    );
+  }
+
+  Future<void> _sendFileBytes({
+    required Uint8List bytes,
+    required String fileName,
+    String? explicitMimeType,
+  }) async {
+    final threadId = _threadId;
+    final currentUserId = ref.read(currentUserIdProvider);
+    if (!mounted || threadId == null || currentUserId == null) return;
 
     if (bytes.length > 15 * 1024 * 1024) {
       setState(() => _error = 'File is too large (max 15 MB)');
@@ -356,10 +384,12 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
 
     try {
       final rawMime =
-          lookupMimeType(name, headerBytes: bytes) ?? 'application/octet-stream';
+          explicitMimeType ??
+          lookupMimeType(fileName, headerBytes: bytes) ??
+          'application/octet-stream';
       final prepared = await compressImageIfNeeded(
         bytes: bytes,
-        fileName: name,
+        fileName: fileName,
         mimeType: rawMime,
       );
 
@@ -814,6 +844,7 @@ class _DirectChatScreenState extends ConsumerState<DirectChatScreen> {
               onPickGif: _pickGif,
               onStartPoll: () {}, // Disabled in DMs
               onAttachFile: _attachFile,
+              onContentInserted: _onContentInserted,
               hintText: peer != null
                   ? 'Message ${peer.profile.firstName}'
                   : 'Message',

@@ -28,6 +28,7 @@ class ChatComposer extends StatelessWidget {
     required this.onPickGif,
     required this.onStartPoll,
     required this.onAttachFile,
+    this.onContentInserted,
     this.hintText,
     this.showLocationButton = true,
     this.showGifButton = true,
@@ -51,6 +52,7 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback onPickGif;
   final VoidCallback onStartPoll;
   final VoidCallback onAttachFile;
+  final ValueChanged<KeyboardInsertedContent>? onContentInserted;
   final String? hintText;
   final bool showLocationButton;
   final bool showGifButton;
@@ -143,6 +145,23 @@ class ChatComposer extends StatelessWidget {
                           textCapitalization: TextCapitalization.sentences,
                           textInputAction: TextInputAction.send,
                           onSubmitted: (_) => onSend(),
+                          contentInsertionConfiguration:
+                              onContentInserted == null
+                              ? null
+                              : ContentInsertionConfiguration(
+                                  allowedMimeTypes: const [
+                                    'image/gif',
+                                    'image/webp',
+                                    'image/png',
+                                    'image/jpeg',
+                                  ],
+                                  onContentInserted: (content) {
+                                    if (content.hasData &&
+                                        content.data != null) {
+                                      onContentInserted!(content);
+                                    }
+                                  },
+                                ),
                           decoration: InputDecoration(
                             hintText:
                                 hintText ??

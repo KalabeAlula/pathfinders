@@ -16,8 +16,9 @@ class CompressedImage {
 
 /// Resizes and JPEG-compresses static image attachments before upload.
 ///
-/// Non-images and GIFs are returned untouched so animations and documents are
-/// preserved. Falls back to the original bytes if decoding fails.
+/// Non-images, GIFs, and WebP images (including animated stickers) are
+/// returned untouched so animations and documents are preserved. Falls back to
+/// the original bytes if decoding fails.
 Future<CompressedImage> compressImageIfNeeded({
   required Uint8List bytes,
   required String fileName,
@@ -25,9 +26,14 @@ Future<CompressedImage> compressImageIfNeeded({
   int maxDimension = 1600,
   int jpegQuality = 82,
 }) async {
-  final isGif =
-      mimeType == 'image/gif' || fileName.toLowerCase().endsWith('.gif');
-  if (!mimeType.startsWith('image/') || isGif) {
+  final lowerName = fileName.toLowerCase();
+  final lowerMime = mimeType.toLowerCase();
+  final isAnimatedOrWebp =
+      lowerMime == 'image/gif' ||
+      lowerMime == 'image/webp' ||
+      lowerName.endsWith('.gif') ||
+      lowerName.endsWith('.webp');
+  if (!lowerMime.startsWith('image/') || isAnimatedOrWebp) {
     return CompressedImage(
       bytes: bytes,
       fileName: fileName,

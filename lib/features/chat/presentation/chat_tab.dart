@@ -14,6 +14,7 @@ import '../../../app/widgets/content_frame.dart';
 import '../../../app/widgets/member_avatar.dart';
 import '../../../core/application/app_visibility.dart';
 import '../../../core/utils/image_compressor.dart';
+import '../../../core/utils/keyboard_media.dart';
 import '../../../core/utils/time_format.dart';
 import '../../circle/domain/circle_member.dart';
 import '../../circle/domain/user_profile.dart';
@@ -440,7 +441,27 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
 
     // For FilePicker 13.x, we need to read the file manually
     final bytes = await file.readAsBytes();
-    final name = file.name;
+    await _sendFileBytes(bytes: bytes, fileName: file.name);
+  }
+
+  Future<void> _onContentInserted(KeyboardInsertedContent content) async {
+    final data = content.data;
+    if (data == null || data.isEmpty || _sending || _sharing || _editing != null) {
+      return;
+    }
+    await _sendFileBytes(
+      bytes: data,
+      fileName: keyboardInsertedFileName(content),
+      explicitMimeType: content.mimeType,
+    );
+  }
+
+  Future<void> _sendFileBytes({
+    required Uint8List bytes,
+    required String fileName,
+    String? explicitMimeType,
+  }) async {
+    if (!mounted) return;
 
     // Check file size (15 MB max)
     if (bytes.length > 15 * 1024 * 1024) {
@@ -456,10 +477,12 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
 
     try {
       final rawMime =
-          lookupMimeType(name, headerBytes: bytes) ?? 'application/octet-stream';
+          explicitMimeType ??
+          lookupMimeType(fileName, headerBytes: bytes) ??
+          'application/octet-stream';
       final prepared = await compressImageIfNeeded(
         bytes: bytes,
-        fileName: name,
+        fileName: fileName,
         mimeType: rawMime,
       );
 
@@ -904,7 +927,8 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                   onPickGif: _pickGif,
                   onStartPoll: _startPoll,
                   onAttachFile: _attachFile,
-                  hintText: 'Message the crew',
+                  onContentInserted: _onContentInserted,
+                  hintText: 'Message crew',
                 ),
               ),
             ],

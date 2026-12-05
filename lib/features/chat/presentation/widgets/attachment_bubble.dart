@@ -228,9 +228,12 @@ class _ImageAttachmentBubble extends ConsumerWidget {
     final hasQuote = quote != null;
     final daysLeft = message.daysUntilExpiration;
     final heroTag = 'attachment-${message.id}';
-    final isGif =
+    final lowerPath = path.toLowerCase();
+    final isAnimated =
         message.attachmentMime == 'image/gif' ||
-        path.toLowerCase().endsWith('.gif');
+        message.attachmentMime == 'image/webp' ||
+        lowerPath.endsWith('.gif') ||
+        lowerPath.endsWith('.webp');
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -278,7 +281,7 @@ class _ImageAttachmentBubble extends ConsumerWidget {
                             cacheKey: path,
                             width: hasQuote ? double.infinity : null,
                             fit: BoxFit.cover,
-                            memCacheWidth: isGif ? null : 720,
+                            memCacheWidth: isAnimated ? null : 720,
                             placeholder: Container(
                               width: hasQuote ? double.infinity : 220,
                               height: 180,
