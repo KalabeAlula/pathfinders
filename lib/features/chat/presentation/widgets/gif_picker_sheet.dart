@@ -6,11 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../../app/theme/app_tokens.dart';
+import '../../../../app/widgets/cached_network_media.dart';
 import '../../../../core/config/gif_config.dart';
+import '../../../pet/domain/ethiopian_pet.dart';
+import '../../../pet/domain/pet_mood.dart';
+import '../../../pet/presentation/sticker_assets.dart';
 import '../../data/giphy_client.dart';
 
-/// Opens the Giphy picker and returns the rendition to post, or null when the
-/// member backs out without choosing.
+/// Opens the 2-tab Stickers | GIFs picker and returns the chosen media URL,
+/// or null when the member backs out without choosing.
 Future<String?> showGifPickerSheet(BuildContext context) {
   return showModalBottomSheet<String>(
     context: context,
@@ -34,6 +38,7 @@ class _GifPickerSheetState extends State<GifPickerSheet> {
   late final _giphy = GiphyClient(_httpClient);
   Timer? _debounce;
 
+  String _selectedPetId = 'fox';
   List<GifResult> _results = const [];
   bool _loading = true;
   String? _error;
@@ -98,66 +103,167 @@ class _GifPickerSheetState extends State<GifPickerSheet> {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final size = MediaQuery.sizeOf(context);
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: inset),
-      child: SizedBox(
-        height: math.min(size.height * 0.7, size.height - inset - 96),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Row(
-                children: [
-                  Icon(Icons.gif_box_rounded, size: 22, color: scheme.primary),
-                  const SizedBox(width: 8),
-                  Text('Send a GIF', style: theme.textTheme.titleMedium),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: TextField(
-                controller: _search,
-                onChanged: _onQueryChanged,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: 'Search GIPHY',
-                  isDense: true,
-                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                  filled: true,
-                  fillColor: scheme.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ),
-            Expanded(child: _content(theme, scheme)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    const TextSpan(text: 'Powered by '),
-                    TextSpan(
-                      text: 'GIPHY',
-                      style: TextStyle(
-                        color: scheme.onSurface,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
+    return DefaultTabController(
+      length: 2,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: inset),
+        child: SizedBox(
+          height: math.min(size.height * 0.72, size.height - inset - 80),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: TabBar(
+                  dividerColor: scheme.outlineVariant.withValues(alpha: 0.4),
+                  tabs: const [
+                    Tab(text: 'Stickers'),
+                    Tab(text: 'GIFs'),
                   ],
                 ),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  letterSpacing: 0.4,
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _stickersTab(theme, scheme),
+                    _gifsTab(theme, scheme),
+                  ],
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _stickersTab(ThemeData theme, ColorScheme scheme) {
+    final stickerUrls = [
+      for (final mood in PetMood.values)
+        ...PetStickerAssets.expressionsFor(_selectedPetId, mood),
+    ];
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 44,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: EthiopianPet.values.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              final pet = EthiopianPet.values[index];
+              final selected = pet.id == _selectedPetId;
+              return ChoiceChip(
+                selected: selected,
+                showCheckmark: false,
+                onSelected: (_) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _selectedPetId = pet.id);
+                },
+                avatar: Image.asset(
+                  petAvatarAssetPath(pet.id),
+                  width: 20,
+                  height: 20,
+                ),
+                label: Text(switch (pet.id) {
+                  'fox' => 'Fox',
+                  'seagull' => 'Seagull',
+                  'dog' => 'Dog',
+                  'orangutan' => 'Orangutan',
+                  final id => id,
+                }),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+            ),
+            itemCount: stickerUrls.length,
+            itemBuilder: (context, index) {
+              final url = stickerUrls[index];
+              return Material(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(14),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    Navigator.of(context).pop(url);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: CachedNetworkMedia(
+                      url: url,
+                      fit: BoxFit.contain,
+                      placeholder: const SizedBox.shrink(),
+                      errorWidget: Icon(
+                        Icons.broken_image_outlined,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _gifsTab(ThemeData theme, ColorScheme scheme) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          child: TextField(
+            controller: _search,
+            onChanged: _onQueryChanged,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Search GIPHY',
+              isDense: true,
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              filled: true,
+              fillColor: scheme.surfaceContainerHigh,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ),
+        Expanded(child: _content(theme, scheme)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                const TextSpan(text: 'Powered by '),
+                TextSpan(
+                  text: 'GIPHY',
+                  style: TextStyle(
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ),
+      ],
     );
   }
 

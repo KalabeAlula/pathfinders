@@ -201,29 +201,25 @@ class ChatComposer extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (showAttachButton)
+                              if (showAttachButton || showPollButton)
                                 _BarAction(
-                                  icon: Icons.attach_file_rounded,
-                                  tooltip: 'Attach file',
+                                  icon: showPollButton
+                                      ? Icons.add_circle_outline_rounded
+                                      : Icons.attach_file_rounded,
+                                  tooltip: showPollButton
+                                      ? 'Attach or vote'
+                                      : 'Attach file',
                                   onPressed: sending || sharing
                                       ? null
-                                      : onAttachFile,
+                                      : () => _handlePlusAction(context),
                                 ),
                               if (showGifButton)
                                 _BarAction(
                                   icon: Icons.gif_box_rounded,
-                                  tooltip: 'Send a GIF',
+                                  tooltip: 'Stickers & GIFs',
                                   onPressed: sending || sharing
                                       ? null
                                       : onPickGif,
-                                ),
-                              if (showPollButton)
-                                _BarAction(
-                                  icon: Icons.how_to_vote_rounded,
-                                  tooltip: 'Start a vote',
-                                  onPressed: sending || sharing
-                                      ? null
-                                      : onStartPoll,
                                 ),
                             ],
                           ),
@@ -276,6 +272,51 @@ class ChatComposer extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  void _handlePlusAction(BuildContext context) {
+    if (!showPollButton) {
+      onAttachFile();
+      return;
+    }
+    if (!showAttachButton) {
+      onStartPoll();
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.attach_file_rounded),
+                title: const Text('Attach file'),
+                subtitle: const Text('Photo, GIF, or document'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  onAttachFile();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.how_to_vote_rounded),
+                title: const Text('Start a vote'),
+                subtitle: const Text('Poll the crew on a plan'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  onStartPoll();
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
     );
   }
 }

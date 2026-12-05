@@ -272,61 +272,30 @@ class _ImageAttachmentBubble extends ConsumerWidget {
                 child: urlAsync.when(
                   data: (url) => GestureDetector(
                     onTap: () => _openViewer(context, ref, url, heroTag),
-                    child: Stack(
-                      children: [
-                        Hero(
-                          tag: heroTag,
-                          child: CachedNetworkMedia(
-                            url: url,
-                            cacheKey: path,
-                            width: hasQuote ? double.infinity : null,
-                            fit: BoxFit.cover,
-                            memCacheWidth: isAnimated ? null : 720,
-                            placeholder: Container(
-                              width: hasQuote ? double.infinity : 220,
-                              height: 180,
-                              color: scheme.surfaceContainerHighest,
-                              alignment: Alignment.center,
-                              child: const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            ),
-                            errorWidget: _ImageLoadError(
-                              color: scheme.surfaceContainerHighest,
-                              iconColor: scheme.onSurfaceVariant,
-                            ),
+                    child: Hero(
+                      tag: heroTag,
+                      child: CachedNetworkMedia(
+                        url: url,
+                        cacheKey: path,
+                        width: hasQuote ? double.infinity : null,
+                        fit: BoxFit.cover,
+                        memCacheWidth: isAnimated ? null : 720,
+                        placeholder: Container(
+                          width: hasQuote ? double.infinity : 220,
+                          height: 180,
+                          color: scheme.surfaceContainerHighest,
+                          alignment: Alignment.center,
+                          child: const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                         ),
-                        if (daysLeft != null)
-                          Positioned(
-                            left: 8,
-                            bottom: 8,
-                            child: IgnorePointer(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.55),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  _expiryText(daysLeft),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+                        errorWidget: _ImageLoadError(
+                          color: scheme.surfaceContainerHighest,
+                          iconColor: scheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
                   ),
                   loading: () => Container(
@@ -354,7 +323,9 @@ class _ImageAttachmentBubble extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(6, 5, 6, 2),
               child: Text(
-                timeAgo(message.createdAt),
+                daysLeft == null
+                    ? timeAgo(message.createdAt)
+                    : '${timeAgo(message.createdAt)} · ${_expiryText(daysLeft)}',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: mutedColor,
                   fontSize: 9.5,
