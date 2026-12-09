@@ -126,6 +126,16 @@ class MapCircleView {
       ],
       lines: [
         for (final entry in routes)
+          if (entry.member.profile.id == currentUserId)
+            for (var i = 0; i < entry.route.plan.alternatives.length; i++)
+              MapRouteLine(
+                memberId: '${entry.member.profile.id}_alt_$i',
+                points: entry.route.plan.alternatives[i],
+                color: colors[entry.member.profile.id]!.withValues(alpha: 0.42),
+                width: 4,
+                borderWidth: 0.8,
+              ),
+        for (final entry in routes)
           MapRouteLine(
             memberId: entry.member.profile.id,
             points: entry.route.plan.geometry,

@@ -46,6 +46,7 @@ class MapboxNavigationGateway implements NavigationGateway {
   Future<RoutePlan> route({
     required GeoPoint from,
     required GeoPoint to,
+    bool alternatives = false,
   }) async {
     _ensureConfigured();
 
@@ -55,7 +56,7 @@ class MapboxNavigationGateway implements NavigationGateway {
       _host,
       '/directions/v5/mapbox/$_profile/$coordinates',
       {
-        'alternatives': 'false',
+        'alternatives': alternatives ? 'true' : 'false',
         'geometries': 'polyline',
         'overview': 'full',
         'steps': 'true',
@@ -74,12 +75,19 @@ class MapboxNavigationGateway implements NavigationGateway {
       throw const NavigationFailure('Mapbox returned an unreadable route.');
     }
 
+    final alternativeGeometries = <List<GeoPoint>>[
+      for (final alt in routes.skip(1))
+        if (alt is Map<String, dynamic> && alt['geometry'] is String)
+          decodePolyline(alt['geometry'] as String),
+    ];
+
     final seconds = (first['duration'] as num?)?.toDouble() ?? 0;
     return RoutePlan(
       geometry: decodePolyline(first['geometry'] as String),
       distanceMeters: (first['distance'] as num?)?.toDouble() ?? 0,
       duration: Duration(seconds: seconds.round()),
       steps: _stepsFrom(first['legs']),
+      alternatives: alternativeGeometries,
       fetchedAt: DateTime.now(),
     );
   }

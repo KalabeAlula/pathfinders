@@ -139,5 +139,37 @@ void main() {
       final plan = await gateway.route(from: from, to: to);
       expect(plan.steps, isEmpty);
     });
+
+    test('parses alternative route geometries when requested', () async {
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+          jsonEncode({
+            'routes': [
+              {
+                'distance': 1200,
+                'duration': 300,
+                'geometry': r'_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+              },
+              {
+                'distance': 1500,
+                'duration': 360,
+                'geometry': r'_p~iF~ps|U_ulLnnqC',
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final gateway = MapboxNavigationGateway(client, accessToken: 'pk.test');
+      final plan = await gateway.route(from: from, to: to, alternatives: true);
+
+      expect(requests.single.url.queryParameters['alternatives'], 'true');
+      expect(plan.geometry, hasLength(3));
+      expect(plan.alternatives, hasLength(1));
+      expect(plan.alternatives.single, hasLength(2));
+    });
   });
 }

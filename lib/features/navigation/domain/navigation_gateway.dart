@@ -5,7 +5,11 @@ import 'route_plan.dart';
 abstract interface class NavigationGateway {
   bool get isConfigured;
 
-  Future<RoutePlan> route({required GeoPoint from, required GeoPoint to});
+  Future<RoutePlan> route({
+    required GeoPoint from,
+    required GeoPoint to,
+    bool alternatives = false,
+  });
 
   Future<List<PlaceSuggestion>> searchPlaces(
     String query, {

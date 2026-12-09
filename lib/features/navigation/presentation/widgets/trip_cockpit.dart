@@ -90,9 +90,10 @@ class TripCockpit extends ConsumerWidget {
         Positioned(
           left: 12,
           right: 12,
-          // The shell dock hides during a trip, so the bar sits alone above
-          // the gesture area.
-          bottom: MediaQuery.viewPaddingOf(context).bottom + 12,
+          // MainShellScaffold uses Scaffold(extendBody: true), which strips
+          // viewPadding.bottom to 0 inside the body and exposes the system
+          // navigation bar inset through padding.bottom instead.
+          bottom: MediaQuery.paddingOf(context).bottom + 12,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

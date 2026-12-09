@@ -192,6 +192,7 @@ class NavigationController extends _$NavigationController {
           memberId: entry.key,
           origin: entry.value,
           target: target,
+          alternatives: entry.key == userId,
         ),
     ]);
     if (!ref.mounted) return;
@@ -232,9 +233,14 @@ class NavigationController extends _$NavigationController {
     required String memberId,
     required GeoPoint origin,
     required GeoPoint target,
+    bool alternatives = false,
   }) async {
     try {
-      final plan = await gateway.route(from: origin, to: target);
+      final plan = await gateway.route(
+        from: origin,
+        to: target,
+        alternatives: alternatives,
+      );
       return _RouteOutcome.success(
         MemberRoute(
           memberId: memberId,
@@ -262,10 +268,10 @@ class NavigationController extends _$NavigationController {
       return liveReading?.point ?? member.status?.location;
     }
 
-    // Peers only get a route while they are actually reporting; a stale last
-    // fix would otherwise keep drawing a route for someone who has gone dark.
+    // Any peer with a visible non-paused pin gets a route to the group
+    // destination, even if their last heartbeat is older than onlineWindow.
     final status = member.status;
-    if (status == null || status.location == null || !status.isOnline) {
+    if (status == null || status.location == null || status.isPaused) {
       return null;
     }
     return status.location;

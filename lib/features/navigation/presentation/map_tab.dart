@@ -590,6 +590,57 @@ class _MapTabState extends ConsumerState<MapTab> {
     unawaited(_updateTripCamera(force: true));
   }
 
+  /// Frames every located member, drawn route, and the shared destination.
+  Future<void> _fitRouteOverview() async {
+    final map = _map;
+    if (map == null || !_styleReady || !mounted) return;
+    final navigation = ref.read(navigationControllerProvider(widget.circleId));
+    final destination = navigation.destination;
+    if (destination == null) return;
+
+    final view = MapCircleView.from(
+      members: _currentMembers,
+      currentUserId: widget.currentUserId,
+      navigation: navigation,
+      scheme: Theme.of(context).colorScheme,
+    );
+    final points = routeOverviewPoints(
+      view: view,
+      destination: destination.point,
+    );
+    if (points.isEmpty) return;
+
+    _touchStart = null;
+    setState(() => _tripPaused = true);
+    _programmaticCamera = true;
+    _setMoving(true);
+    try {
+      final bottomInset = MediaQuery.paddingOf(context).bottom;
+      final camera = await map.cameraForCoordinatesPadding(
+        [
+          for (final p in points)
+            Point(coordinates: Position(p.longitude, p.latitude)),
+        ],
+        CameraOptions(bearing: 0, pitch: 0),
+        MbxEdgeInsets(
+          top: 132,
+          left: 44,
+          bottom: bottomInset + 200,
+          right: 44,
+        ),
+        16.0,
+        null,
+      );
+      if (!mounted) return;
+      await map.flyTo(camera, MapAnimationOptions(duration: 900));
+    } catch (_) {
+      // Best effort; style swaps can cancel camera queries.
+    } finally {
+      _programmaticCamera = false;
+      _setMoving(false);
+    }
+  }
+
   /// Returns to the plain overhead map once the trip is over.
   Future<void> _leaveTripCamera() async {
     _tripPaused = false;
@@ -1468,11 +1519,15 @@ class _MapTabState extends ConsumerState<MapTab> {
                     unreadChats: unread,
                   ),
                 ),
-              if (tripActive && _tripPaused)
+              if (tripActive)
                 Positioned(
                   right: 16,
-                  bottom: MediaQuery.viewPaddingOf(context).bottom + 160,
-                  child: _RecenterButton(onTap: _recenterTrip),
+                  bottom: MediaQuery.paddingOf(context).bottom + 160,
+                  child: _tripPaused
+                      ? _RecenterButton(onTap: _recenterTrip)
+                      : _OverviewButton(
+                          onTap: () => unawaited(_fitRouteOverview()),
+                        ),
                 ),
               if (!tripActive)
                 Positioned(
@@ -1778,10 +1833,47 @@ class _RecenterButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return _TripCameraPill(
+      icon: Icons.my_location_rounded,
+      label: 'Re-center',
+      onTap: onTap,
+    );
+  }
+}
+
+/// Frames all active member routes and the shared destination in one view.
+class _OverviewButton extends StatelessWidget {
+  const _OverviewButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _TripCameraPill(
+      icon: Icons.alt_route_rounded,
+      label: 'Overview',
+      onTap: onTap,
+    );
+  }
+}
+
+class _TripCameraPill extends StatelessWidget {
+  const _TripCameraPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Tooltip(
-      message: 'Re-center',
+      message: label,
       child: Material(
         color: scheme.surfaceContainerLowest.withValues(alpha: 0.97),
         borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -1795,14 +1887,10 @@ class _RecenterButton extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.my_location_rounded,
-                  size: 18,
-                  color: scheme.primary,
-                ),
+                Icon(icon, size: 18, color: scheme.primary),
                 const SizedBox(width: 6),
                 Text(
-                  'Re-center',
+                  label,
                   style: theme.textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w600,
                     color: scheme.onSurface,

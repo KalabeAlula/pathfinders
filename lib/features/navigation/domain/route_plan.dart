@@ -9,6 +9,7 @@ class RoutePlan {
     required this.duration,
     required this.fetchedAt,
     this.steps = const [],
+    this.alternatives = const [],
   });
 
   final List<GeoPoint> geometry;
@@ -18,6 +19,9 @@ class RoutePlan {
   /// Turn-by-turn legs, ordered from departure to arrival. Empty when the
   /// provider did not return steps.
   final List<RouteStep> steps;
+
+  /// Secondary route geometries returned when `alternatives=true` is requested.
+  final List<List<GeoPoint>> alternatives;
 
   /// When the route was calculated. ETA is this plus [duration], so it keeps
   /// ageing honestly on screen without another request.

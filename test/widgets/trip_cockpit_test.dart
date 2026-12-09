@@ -217,6 +217,25 @@ void main() {
     expect(find.text('Navigation ended.'), findsOneWidget);
   });
 
+  testWidgets('bottom HUD clears system navigation padding inside extendBody', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          padding: EdgeInsets.only(bottom: 48),
+          viewPadding: EdgeInsets.zero,
+        ),
+        child: cockpitHost(navigation),
+      ),
+    );
+    await tester.pump();
+
+    final summaryBottom = tester.getBottomLeft(find.byType(TripSummaryBar)).dy;
+    final scaffoldBottom = tester.getBottomLeft(find.byType(Scaffold)).dy;
+    expect(scaffoldBottom - summaryBottom, greaterThanOrEqualTo(60));
+  });
+
   group('ManeuverBanner', () {
     testWidgets('leads with the distance, road, and next move', (tester) async {
       final banner = ManeuverBanner(
